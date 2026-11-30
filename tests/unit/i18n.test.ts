@@ -174,6 +174,13 @@ describe('translations', () => {
     for (const f of ['README.md', 'README.zh-CN.md']) expect(readFileSync(join(ROOT, f), 'utf8'), f).not.toMatch(/GPX|NMEA|Fusion|CSV/);
   });
 
+  it("titles each README with the app's name in its own language, and leaves the English name out of the Chinese docs", () => {
+    // The Chinese README's title and the development guide's first line read 轨迹绘图器（Track Log Plotter）.
+    const doc = (f: string) => readFileSync(join(ROOT, f), 'utf8');
+    expect(['README.md', 'README.zh-CN.md'].map((f) => doc(f).split('\n')[0])).toEqual([`# ${translate('en', 'app.name')}`, `# ${translate('zh', 'app.name')}`]);
+    for (const f of ['README.zh-CN.md', 'DEVELOPMENT.zh-CN.md']) expect(doc(f), f).not.toContain(translate('en', 'app.name'));
+  });
+
   it('says "this device" rather than "this computer", which reads oddly on a phone (Chinese has 本机)', () => {
     expect(JSON.stringify(MESSAGES.en)).not.toMatch(/computer/i);
     expect([translate('en', 'empty.privacy'), translate('en', 'clock.thisDevice'), translate('zh', 'clock.thisDevice')]).toEqual(['Your files stay on this device. Nothing is uploaded.', "This device's time zone", '本机的时区']);

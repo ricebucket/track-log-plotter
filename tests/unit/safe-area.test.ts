@@ -62,7 +62,14 @@ describe('the safe areas of a phone with a notch', () => {
     expect(onPhone('.panel')).toContain('bottom: 0;');
     expect(onPhone('.panel')).toContain('padding-bottom: env(safe-area-inset-bottom)');
     expect(onPhone('.sheet-foot')).toContain('padding-bottom: calc(12px + env(safe-area-inset-bottom))');
-    expect(onPhone('.zone-picker')).toContain('padding-bottom: calc(14px + env(safe-area-inset-bottom))');
+    expect(onPhone('.zone-picker, .zone-picker.clock')).toContain('padding-bottom: calc(14px + env(safe-area-inset-bottom))');
+    // Below the window, beneath the bottom bar of an iPhone's browsers, the map and the sheets' color run on (see
+    // phone.spec.ts); elsewhere they stop at the window. Either way the page keeps the window's size.
+    expect(onPhone(':root')).toContain('--bleed: 0px;');
+    expect(phone).toContain('@supports (-webkit-touch-callout: none) { :root { --bleed: 160px; } }');
+    expect(onPhone('.app')).toContain('contain: layout;');
+    expect(onPhone('.map, .map.maplibregl-map')).toContain('bottom: calc(-1 * var(--bleed))');
+    for (const sheet of ['.panel', '.settings-sheet', '.zone-picker, .zone-picker.clock']) expect(onPhone(sheet), sheet).toMatch(/box-shadow: 0 var\(--bleed\) 0 var\(--(panel-bg|card)\)/);
     expect(onPhone('.panel-pill')).toContain('bottom: var(--edge-b)');
     expect(onPhone('.timeline-pill')).toContain('bottom: var(--edge-b)');
     expect(onPhone('.panel-min .timeline')).toContain('bottom: var(--edge-b)');

@@ -1,6 +1,6 @@
 // The phone layout, in a Pixel 7-sized Chromium (see playwright.config.ts).
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { open, overlap, pillSides, safariStrip, stubNetwork, swipeUp, twist, wideFont } from './helpers';
+import { iPhoneBleed, mapSettled, open, overlap, pillSides, safariStrip, stubNetwork, swipeUp, twist, wideFont } from './helpers';
 
 test.beforeEach(async ({ page }) => {
   await stubNetwork(page);
@@ -58,16 +58,74 @@ test("gives the sheet's whole height to the list: no title bar, and Minimize at 
   await expect(page.locator('.details-top').getByRole('button', { name: 'Minimize the panel' })).toBeInViewport();
 });
 
-test("colors the strip around Safari's bottom address bar like the sheet: no gray gap between them", async ({ page }) => {
-  // Safari on an iPhone paints that strip in the color of the fixed element at the bottom edge. That was the layer
-  // holding the whole app, which is see-through, so the strip took the page's gray: a band below the sheet.
+test("runs the map and the sheet on beneath Safari's bottom address bar, with nothing fixed at the bottom edge", async ({ page }) => {
+  // Safari on an iPhone cuts fixed content off at the top of its bottom bar and paints a flat strip below it. The
+  // whole app was a fixed layer, so the map stopped above the bar, over a band of the page's gray (or of the sheet's
+  // color, once the sheet was fixed too). Now the app is part of the page, and the map runs on past the window.
+  const below = (selector: string) => page.locator(selector).evaluate((el) => Math.round(el.getBoundingClientRect().bottom - innerHeight));
+  const pageColor = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  // Only an iPhone's browsers have a bar to run on beneath: other phones keep the map to the window.
+  expect(await below('.map')).toBe(0);
+  await iPhoneBleed(page);
+  // The start screen.
+  expect(await safariStrip(page, 'bottom')).toEqual({ color: pageColor, from: 'body' });
+  expect(await below('.map')).toBe(160);
+  // The sheet ends at the bottom of the window; its color goes on below, as a shadow in its own color.
   await page.getByRole('button', { name: 'Try the samples' }).click();
   await expect(page.getByText('2 of 3 shown · 2 loaded')).toBeVisible();
-  const sheet = await page.locator('.panel').evaluate((p) => getComputedStyle(p).backgroundColor);
-  expect(await safariStrip(page, 'bottom')).toEqual({ color: sheet, from: 'panel' });
-  // In select mode too, where the bar of actions sits at the foot of the sheet.
+  expect(await safariStrip(page, 'bottom')).toEqual({ color: pageColor, from: 'body' });
+  expect(await below('.panel')).toBe(0);
+  const [sheet, shadow] = await page.locator('.panel').evaluate((p) => [getComputedStyle(p).backgroundColor, getComputedStyle(p).boxShadow]);
+  expect(shadow).toContain(`${sheet} 0px 160px 0px 0px`);
+  // In select mode a long list holds the bar of actions at the foot of the sheet (sticky): Safari would paint its strip
+  // in the bar's color there, which is the sheet's.
   await page.getByRole('button', { name: 'Select' }).click();
-  expect((await safariStrip(page, 'bottom')).color).toBe(sheet);
+  expect(await page.locator('.select-bar-wrap').evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(sheet);
+  // The map alone.
+  await page.getByRole('button', { name: 'Done' }).click();
+  await page.getByRole('button', { name: 'Minimize the panel' }).first().click();
+  expect(await safariStrip(page, 'bottom')).toEqual({ color: pageColor, from: 'body' });
+});
+
+test("fits the tracks into the part of the map in the window, though the map runs on beneath Safari's bar", async ({ page }) => {
+  await iPhoneBleed(page);
+  await page.getByRole('button', { name: 'Try the samples' }).click();
+  await mapSettled(page);
+  const vp = page.viewportSize()!;
+  const sheetTop = (await page.locator('.panel').boundingBox())!.y;
+  const [x0, y0, x1, y1] = (await page.locator('.map').getAttribute('data-fit-box'))!.split(' ').map(Number);
+  // Centered between MapView's margins (70px at the top, 24px above the sheet, 40px at the left and 70px at the right
+  // on a phone): not 80px lower, as at the middle of the map with the part beneath the bar.
+  expect(Math.abs((y0 + y1) / 2 - (70 + sheetTop - 24) / 2)).toBeLessThanOrEqual(2);
+  expect(Math.abs((x0 + x1) / 2 - (40 + vp.width - 70) / 2)).toBeLessThanOrEqual(2);
+  expect(y1).toBeLessThanOrEqual(sheetTop - 23);
+});
+
+test("keeps the page the window's size, though the map runs on past it: nothing can scroll it", async ({ page }) => {
+  // What runs past the window doesn't count toward the page's size, so there's nothing to scroll to: not by a swipe,
+  // not by a script, and not when iOS shows a field above the keyboard.
+  const scrolled = () => page.evaluate(() => [scrollX, scrollY]);
+  await iPhoneBleed(page);
+  expect(await page.evaluate(() => [document.documentElement.scrollHeight - innerHeight, document.documentElement.scrollWidth - innerWidth])).toEqual([0, 0]);
+  await page.getByRole('heading', { name: 'Plot your GPS track logs' }).hover();
+  await page.mouse.wheel(0, 300);
+  await page.evaluate(() => scrollTo(0, 120));
+  expect(await scrolled()).toEqual([0, 0]);
+  await page.getByRole('button', { name: 'Try the samples' }).click();
+  await expect(page.getByText('2 of 3 shown · 2 loaded')).toBeVisible();
+  // The part of the map beneath the bar, and a field in the time zone list.
+  await page.locator('.map').evaluate((map) => {
+    const end = map.appendChild(document.createElement('div'));
+    end.style.cssText = 'position: absolute; bottom: 0; width: 1px; height: 1px';
+    end.scrollIntoView();
+    end.remove();
+  });
+  expect(await scrolled()).toEqual([0, 0]);
+  await page.getByRole('button', { name: 'Show the timeline' }).click();
+  await page.getByRole('button', { name: /^Time zone:/ }).click();
+  await page.getByRole('searchbox').focus();
+  await page.getByRole('searchbox').evaluate((field) => field.scrollIntoView({ block: 'end' }));
+  expect(await scrolled()).toEqual([0, 0]);
 });
 
 test('opens the Options menu from the basemap button', async ({ page }) => {
@@ -162,6 +220,16 @@ test('opens the color pane and the time zone list as bottom sheets', async ({ pa
   // The phone's one zone button offers UTC at the top of the list (the zone list itself has UTC too).
   await list.getByRole('radio', { name: /^UTC/ }).first().click();
   await expect(page.getByRole('button', { name: 'Time zone: UTC' })).toBeVisible();
+});
+
+test("opens a file's own time zone list as a bottom sheet too, not beside the panel and off the screen", async ({ page }) => {
+  // It took the desktop's place, right of the panel: at x 380 on a 412px phone.
+  await open(page, 'central-park-loop-motion.csv');
+  await page.locator('.track-row[data-track="A"]').getByRole('button', { name: /^Properties/ }).click();
+  await page.locator('[data-clock-trigger]').click();
+  const vp = page.viewportSize()!;
+  const list = (await page.locator('.zone-picker.clock').boundingBox())!;
+  expect([Math.round(list.x), Math.round(list.width), Math.round(list.y + list.height)]).toEqual([0, vp.width, vp.height]);
 });
 
 test('opens the properties page at the top', async ({ page }) => {

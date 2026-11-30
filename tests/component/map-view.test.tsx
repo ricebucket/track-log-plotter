@@ -64,6 +64,9 @@ const { FakeMap } = vi.hoisted(() => {
     getCenter() { return { lat: 40.7812, lng: -73.9665 }; }
     getBearing() { return 0; }
     getPitch() { return 0; }
+    padding = { top: 0, right: 0, bottom: 0, left: 0 };
+    getPadding() { return this.padding; }
+    setPadding(p: { top: number; right: number; bottom: number; left: number }) { this.padding = p; }
     project() { return { x: 300, y: 300 }; }
     getCanvas() { return this.canvas; }
     fitBounds() {}

@@ -178,6 +178,11 @@ export const loadNotice = signal<LoadNotice | null>(null);
 export const loadErrors = signal<{ file: string; error: string }[]>([]);
 export const skippedCount = signal(0);
 export const loadingCount = signal(0);
+/**
+ * How far the sample logs have come while they load, from 0 to 1, or null: their bytes take it to 0.9 as they arrive,
+ * and reading them the rest of the way.
+ */
+export const sampleProgress = signal<number | null>(null);
 
 /** Select mode: each track's eye becomes a tick box, and a bar acts on the ticked tracks. */
 export const selecting = signal(false);
@@ -237,7 +242,31 @@ export async function openFiles(files: File[]) {
   addLoaded(ok);
 }
 
-export const SAMPLE_FILES = ['central-park-loop.nmea', 'roosevelt-island-run.gpx'];
+/**
+ * The sample logs (in public/sample), with their sizes: the progress bar counts their bytes against these, as a server
+ * that sends them compressed gives the compressed size. A test keeps them in step with the files.
+ */
+export const SAMPLES = [
+  { name: 'central-park-loop.nmea', bytes: 349189 },
+  { name: 'roosevelt-island-run.gpx', bytes: 129678 },
+];
+
+/** A response's body, read piece by piece, telling `came` the size of each piece as it arrives. */
+async function readBody(res: Response, came: (bytes: number) => void): Promise<BlobPart[]> {
+  const reader = res.body?.getReader();
+  if (!reader) {
+    const whole = await res.blob();
+    came(whole.size);
+    return [whole];
+  }
+  const parts: BlobPart[] = [];
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return parts;
+    parts.push(value);
+    came(value.byteLength);
+  }
+}
 
 /**
  * Opens the sample logs. One that can't be fetched (offline, or not found)
@@ -245,25 +274,34 @@ export const SAMPLE_FILES = ['central-park-loop.nmea', 'roosevelt-island-run.gpx
  * as a log, or nothing at all.
  */
 export async function loadSample(base = import.meta.env.BASE_URL) {
-  // The start screen shows "Reading files…" and holds its buttons from the first click.
-  loadingCount.value += SAMPLE_FILES.length;
-  let got: (File | null)[];
+  // The start screen holds its buttons from the first click, and shows a bar filling as the logs come in.
+  loadingCount.value += SAMPLES.length;
+  const total = SAMPLES.reduce((n, x) => n + x.bytes, 0);
+  let arrived = 0;
+  sampleProgress.value = 0;
   try {
-    got = await Promise.all(SAMPLE_FILES.map(async (name) => {
-      try {
-        const res = await fetch(`${base}sample/${name}`);
-        return res.ok ? new File([await res.blob()], name) : null;
-      } catch {
-        return null;
-      }
-    }));
+    let got: (File | null)[];
+    try {
+      got = await Promise.all(SAMPLES.map(async ({ name }) => {
+        try {
+          const res = await fetch(`${base}sample/${name}`);
+          if (!res.ok) return null;
+          const parts = await readBody(res, (bytes) => { arrived += bytes; sampleProgress.value = 0.9 * Math.min(1, arrived / total); });
+          return new File(parts, name);
+        } catch {
+          return null;
+        }
+      }));
+    } finally {
+      loadingCount.value -= SAMPLES.length;
+    }
+    const files = got.filter((f): f is File => f !== null);
+    const failed = SAMPLES.filter((_, k) => !got[k]).map(({ name }) => ({ file: name, error: 'unreadable' as const }));
+    if (files.length) await openFiles(files);
+    if (failed.length) loadErrors.value = files.length ? [...failed, ...loadErrors.value] : failed;
   } finally {
-    loadingCount.value -= SAMPLE_FILES.length;
+    sampleProgress.value = null;
   }
-  const files = got.filter((f): f is File => f !== null);
-  const failed = SAMPLE_FILES.filter((_, k) => !got[k]).map((file) => ({ file, error: 'unreadable' as const }));
-  if (files.length) await openFiles(files);
-  if (failed.length) loadErrors.value = files.length ? [...failed, ...loadErrors.value] : failed;
 }
 
 export function toggleVisible(id: string) {
@@ -636,6 +674,7 @@ export function resetForTests() {
     limitNotice.value = null;
     loadNotice.value = null;
     loadErrors.value = [];
+    sampleProgress.value = null;
     skippedCount.value = 0;
     cursorT.value = null;
     selecting.value = false;

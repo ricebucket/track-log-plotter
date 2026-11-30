@@ -1,4 +1,4 @@
-# 轨迹绘图器（Track Log Plotter）
+# 轨迹绘图器
 
 [English](README.md)
 

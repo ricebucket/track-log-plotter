@@ -2,7 +2,7 @@
 
 [English](DEVELOPMENT.md)
 
-介绍如何开发轨迹绘图器（Track Log Plotter），以及每次推送到 GitHub 之前需要运行的检查。
+介绍如何开发轨迹绘图器，以及每次推送到 GitHub 之前需要运行的检查。
 
 ## 准备
 

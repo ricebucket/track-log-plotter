@@ -65,6 +65,35 @@ test('loads the sample ride and draws the tracks', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test('fills a bar as the samples come in, in place of the drop hint, on a slow connection', async ({ page }) => {
+  // About 50 KB a second, and the samples sent compressed, as most servers send them.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Network.enable');
+  await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 20, downloadThroughput: 50_000, uploadThroughput: 50_000 });
+  // Each step the bar takes, as the page shows it.
+  await page.evaluate(() => {
+    const steps: number[] = [];
+    (window as unknown as { steps: number[] }).steps = steps;
+    new MutationObserver(() => {
+      const bar = document.querySelector('[role=progressbar]');
+      const at = bar ? Number(bar.getAttribute('aria-valuenow')) : null;
+      if (at !== null && steps.at(-1) !== at) steps.push(at);
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-valuenow'] });
+  });
+  await page.getByRole('button', { name: 'Try the samples' }).click();
+  const bar = page.getByRole('progressbar', { name: 'Loading the samples…' });
+  await expect(bar).toBeVisible();
+  await expect(page.getByText('Or drop files anywhere on this page')).toHaveCount(0);
+  await expect(page.getByText('2 of 3 shown · 2 loaded')).toBeVisible();
+  await expect(bar).toHaveCount(0);
+  // From empty, a step at a time as the bytes come in, to 90%; reading the logs is the rest.
+  const steps = await page.evaluate(() => (window as unknown as { steps: number[] }).steps);
+  expect(steps[0]).toBe(0);
+  expect(steps.at(-1)).toBe(90);
+  expect(steps.filter((at) => at > 0 && at < 90).length).toBeGreaterThanOrEqual(3);
+  expect(steps.every((at, k) => k === 0 || at > steps[k - 1])).toBe(true);
+});
+
 test('shows Fit on the map only while the timeline is minimized', async ({ page }) => {
   await open(page, 'central-park-loop.nmea');
   const fit = page.getByRole('button', { name: 'Fit the tracks' });

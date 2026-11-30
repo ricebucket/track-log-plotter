@@ -231,6 +231,7 @@
   "empty.open": "Open tracks",
   "empty.sample": "Try the samples",
   "empty.loading": "Reading files…",
+  "empty.sampleLoading": "Loading the samples…",
   "empty.drop": "Or drop files anywhere on this page",
   "empty.privacy": "Your files stay on this device. Nothing is uploaded.",
 

@@ -201,6 +201,16 @@ function start(ml: MapLibre, container: HTMLDivElement): () => void {
   awaitStyle(firstStyle);
   basemapFailed.value = false;
 
+  // In an iPhone's browsers the map runs on past the bottom of the window, beneath the bottom bar (see styles.css). The
+  // map leaves that part out of its view: its center, its fits and "This view" are those of the part in the window.
+  const keepToWindow = () => {
+    const app = container.parentElement;
+    const below = app ? Math.max(0, Math.round(container.getBoundingClientRect().bottom - app.getBoundingClientRect().bottom)) : 0;
+    if (map.getPadding().bottom !== below) map.setPadding({ top: 0, right: 0, bottom: below, left: 0 });
+  };
+  keepToWindow();
+  map.on('resize', keepToWindow);
+
   // Keep fitted tracks clear of whatever covers the map: the side panel (or
   // the bottom sheet on a phone), the timeline and the map buttons.
   const padding = () => {
@@ -228,7 +238,11 @@ function start(ml: MapLibre, container: HTMLDivElement): () => void {
     fitting(true);
     map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: padding(), maxZoom: 16, duration: 500 });
     // The map is idle only once no camera animation is left, even if fits overlap.
-    map.once('idle', () => fitting(false));
+    map.once('idle', () => {
+      fitting(false);
+      // For the browser tests: where the fitted bounds ended up, in the window.
+      if (counting) container.dataset.fitBox = [map.project([b[0], b[3]]), map.project([b[2], b[1]])].flatMap((p) => [Math.round(p.x), Math.round(p.y)]).join(' ');
+    });
   };
   mapApi.zoomIn = () => map.zoomIn();
   mapApi.zoomOut = () => map.zoomOut();

@@ -95,6 +95,15 @@ export async function safariStrip(page: Page, edge: 'top' | 'bottom'): Promise<{
   }, edge);
 }
 
+/**
+ * Gives a phone-sized page what it gets in an iPhone's browsers (styles.css): the map, and the bottom sheets' color,
+ * running on 160px past the bottom of the window, beneath the browser's bottom bar. Chromium isn't WebKit on iOS, so a
+ * test doesn't get it by itself.
+ */
+export async function iPhoneBleed(page: Page) {
+  await page.addStyleTag({ content: '@media (max-width: 720px) { :root { --bleed: 160px; } }' });
+}
+
 type Box = { x: number; y: number; width: number; height: number };
 
 /** The area two boxes share (px²): 0 when they don't overlap. */

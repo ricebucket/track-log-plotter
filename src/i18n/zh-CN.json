@@ -231,6 +231,7 @@
   "empty.open": "打开轨迹",
   "empty.sample": "试试示例",
   "empty.loading": "正在读取文件…",
+  "empty.sampleLoading": "正在加载示例…",
   "empty.drop": "也可以把文件拖到本页任意位置",
   "empty.privacy": "文件只保存在本机上，不会上传。",
 

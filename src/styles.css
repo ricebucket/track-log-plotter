@@ -417,6 +417,11 @@ button:disabled { cursor: default; opacity: 0.5; }
 .empty-actions { display: flex; gap: 10px; flex-wrap: wrap; }
 .drop-hint { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 78px; padding: 0 12px; border: 1.5px dashed rgba(16, 24, 32, 0.3); border-radius: 12px; color: var(--muted); font-size: 13.5px; text-align: center; }
 .privacy { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+/* While the samples load, in place of the drop hint: a bar filling as they come in. */
+.drop-hint.sample-progress { flex-direction: column; gap: 10px; }
+.progress { width: min(280px, 80%); height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.progress-fill { height: 100%; background: var(--ink); transform-origin: left; transition: transform 0.2s ease-out; }
+@media (prefers-reduced-motion: reduce) { .progress-fill { transition: none; } }
 .drop-overlay { position: absolute; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(16, 24, 32, 0.35); pointer-events: none; }
 .drop-overlay > div { display: flex; align-items: center; gap: 12px; padding: 22px 28px; border-radius: 16px; background: var(--card); font-size: 16px; font-weight: 700; box-shadow: var(--shadow-pop); }
 
@@ -425,13 +430,18 @@ button:disabled { cursor: default; opacity: 0.5; }
 
 /* ---------- phones ---------- */
 @media (max-width: 720px) {
-  :root { --sheet-h: 46vh; --edge-l: max(8px, env(safe-area-inset-left)); --edge-r: max(8px, env(safe-area-inset-right)); --edge-b: max(8px, env(safe-area-inset-bottom)); }
-  .app { --pane-left: var(--edge-l); }
-  /* The bottom sheet runs to the bottom edge; what it holds keeps clear of the home indicator. It is fixed itself, not
-     only inside the fixed app: Safari on an iPhone paints the strip around its bottom address bar in the color of the
-     fixed element at the bottom edge, so the strip continues the sheet rather than showing the page's gray between the
-     sheet and the address bar. */
-  .panel { position: fixed; left: 0; right: 0; top: auto; bottom: 0; width: auto; height: var(--sheet-h); border-radius: 18px 18px 0 0; padding-bottom: env(safe-area-inset-bottom); }
+  :root { --sheet-h: 46vh; --edge-l: max(8px, env(safe-area-inset-left)); --edge-r: max(8px, env(safe-area-inset-right)); --edge-b: max(8px, env(safe-area-inset-bottom)); --bleed: 0px; }
+  /* Safari on an iPhone (26 and later) cuts fixed content off at the top of its bottom address bar and paints a flat
+     strip below it, while the page's own content runs on beneath the bar. So on a phone the app isn't fixed, and in an
+     iPhone's browsers (WebKit on iOS, the only one that knows -webkit-touch-callout) the map runs --bleed past the
+     bottom of the window, beneath the bar, and the bottom sheets' color does too, as a shadow. Layout containment
+     leaves whatever runs past the app out of the page's size: the page stays the size of the window and can't scroll. */
+  @supports (-webkit-touch-callout: none) { :root { --bleed: 160px; } }
+  .app { --pane-left: var(--edge-l); position: absolute; contain: layout; overflow-x: clip; overflow-y: visible; }
+  .map, .map.maplibregl-map { bottom: calc(-1 * var(--bleed)); }
+  /* The bottom sheet runs to the bottom of the window, and its color on beneath the bar; what it holds keeps clear of
+     the bar and the home indicator. */
+  .panel { left: 0; right: 0; top: auto; bottom: 0; width: auto; height: var(--sheet-h); border-radius: 18px 18px 0 0; padding-bottom: env(safe-area-inset-bottom); box-shadow: 0 var(--bleed) 0 var(--panel-bg), var(--shadow); }
   .panel-head { padding: 8px 10px 8px 14px; }
   .timeline { left: var(--edge-l); right: var(--edge-r); bottom: calc(var(--sheet-h) + 8px); height: auto; max-height: 42vh; padding: 8px 10px; gap: 5px; }
   .panel-min .timeline { bottom: var(--edge-b); }
@@ -449,7 +459,8 @@ button:disabled { cursor: default; opacity: 0.5; }
   .panel-pill { left: var(--edge-l); top: auto; bottom: var(--edge-b); }
   .timeline-pill { left: calc(var(--edge-l) + 52px); bottom: var(--edge-b); }
   .app:not(.panel-min) .timeline-pill { bottom: calc(var(--sheet-h) + 8px); left: var(--edge-l); }
-  .settings-sheet { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-width: none; max-height: 86vh; border-radius: 18px 18px 0 0; }
+  /* The other bottom sheets can be shorter than the bleed: a second shadow, half as far down, leaves no gap below them. */
+  .settings-sheet { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-width: none; max-height: 86vh; border-radius: 18px 18px 0 0; box-shadow: 0 var(--bleed) 0 var(--card), 0 calc(var(--bleed) / 2) 0 var(--card), var(--shadow-pop); }
   .sheet-foot { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
   .map-tools { top: 8px; right: var(--edge-r); }
   .bm-button { padding: 6px; height: 52px; }
@@ -476,7 +487,8 @@ button:disabled { cursor: default; opacity: 0.5; }
   .brand-pill .app-title { font-size: 15px; }
   .empty-card { padding: 22px; gap: 16px; }
   .empty-card h1 { font-size: 22px; line-height: 28px; }
-  .zone-picker { position: fixed; left: 0; right: 0; bottom: 0; top: auto; width: auto; max-height: 72vh; border-radius: 18px 18px 0 0; padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
+  /* A file's own time zone list too, which would open beside the panel, off the screen. */
+  .zone-picker, .zone-picker.clock { left: 0; right: 0; bottom: 0; top: auto; width: auto; max-height: 72vh; border-radius: 18px 18px 0 0; padding-bottom: calc(14px + env(safe-area-inset-bottom)); box-shadow: 0 var(--bleed) 0 var(--card), 0 calc(var(--bleed) / 2) 0 var(--card), var(--shadow-pop); }
   .toast { font-size: 12.5px; line-height: 18px; padding: 9px 6px 9px 11px; }
 }
 

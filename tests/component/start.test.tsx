@@ -2,10 +2,15 @@
 // The start: the window's title in the language in use, and the sample ride,
 // whose logs may fail to arrive (offline, or not found on the server).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { effect } from '@preact/signals';
 import { act, fireEvent, render, screen } from '@testing-library/preact';
 import { App } from '../../src/ui/App';
 import * as S from '../../src/state/store';
-import { fixture } from '../helpers/fixtures';
+import { ROOT, fixture } from '../helpers/fixtures';
+
+const SAMPLE_DIR = join(ROOT, 'public', 'sample');
 
 const NoMap = () => <div data-testid="map" />;
 
@@ -17,6 +22,27 @@ function serve({ missing = [] as string[], offline = [] as string[] } = {}) {
     if (missing.includes(name)) return new Response('<!doctype html><title>Not found</title>', { status: 404 });
     return new Response(fixture(name), { status: 200 });
   }));
+}
+
+/**
+ * Serves the sample logs from public/sample a piece at a time: each one's body holds back until the test lets `bytes`
+ * more of it through, or the rest.
+ */
+function trickle() {
+  const logs = new Map<string, { send: (bytes: number) => void; rest: () => void }>();
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const name = String(url).split('/').pop()!;
+    const data = readFileSync(join(SAMPLE_DIR, name));
+    let at = 0;
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({ start(c) { body = c; } });
+    logs.set(name, {
+      send: (bytes) => { body.enqueue(new Uint8Array(data.subarray(at, at + bytes))); at += bytes; },
+      rest: () => { body.enqueue(new Uint8Array(data.subarray(at))); body.close(); },
+    });
+    return new Response(stream, { status: 200 });
+  }));
+  return logs;
 }
 
 beforeEach(() => S.resetForTests());
@@ -57,6 +83,44 @@ describe('the sample ride', () => {
     expect(S.items.value).toEqual([]);
     expect(S.loadErrors.value.map((e) => e.error)).toEqual(['unreadable', 'unreadable']);
     expect(screen.getByRole('alert').textContent).toContain("central-park-loop.nmea couldn't be read.");
+    // And the progress bar goes, giving the drop hint back.
+    expect(S.sampleProgress.value).toBeNull();
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.getByText('Or drop files anywhere on this page')).toBeTruthy();
+  });
+
+  it('fills a bar as the sample logs come in: to 90% with their bytes, then reading them takes it the rest of the way', async () => {
+    const logs = trickle();
+    const seen: (number | null)[] = [];
+    const stop = effect(() => { seen.push(S.sampleProgress.value); });
+    render(<App Map={NoMap} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Try the samples' }));
+    const bar = () => screen.getByRole('progressbar', { name: 'Loading the samples…' });
+    expect(bar().getAttribute('aria-valuenow')).toBe('0');
+    await act(async () => { await vi.waitFor(() => expect(logs.size).toBe(2)); });
+    const [nmea, gpx] = S.SAMPLES;
+    const total = nmea.bytes + gpx.bytes;
+    // Half of one log, then all of it.
+    const half = Math.floor(nmea.bytes / 2);
+    await act(async () => { logs.get(nmea.name)!.send(half); await vi.waitFor(() => expect(S.sampleProgress.value).toBeGreaterThan(0)); });
+    expect(S.sampleProgress.value).toBeCloseTo((0.9 * half) / total, 6);
+    expect(bar().getAttribute('aria-valuenow')).toBe(String(Math.round((90 * half) / total)));
+    expect((bar().firstElementChild as HTMLElement).style.transform).toBe(`scaleX(${(0.9 * half) / total})`);
+    await act(async () => { logs.get(nmea.name)!.rest(); await vi.waitFor(() => expect(S.sampleProgress.value).toBeCloseTo((0.9 * nmea.bytes) / total, 6)); });
+    // The other: both logs in, the bar stands at 90% while they're read, and goes once they're open.
+    await act(async () => { logs.get(gpx.name)!.rest(); await vi.waitFor(() => expect(S.items.value).toHaveLength(2)); });
+    stop();
+    expect(seen.at(-2)).toBeCloseTo(0.9, 6);
+    expect(seen.at(-1)).toBeNull();
+    const shown = seen.slice(1, -1) as number[];
+    expect(shown[0]).toBe(0);
+    expect(shown.every((v, k) => k === 0 || v > shown[k - 1])).toBe(true);
+    expect(screen.queryByRole('progressbar')).toBeNull();
+  });
+
+  it("knows each sample log's size, so the bar fills all the way: a server may send them compressed, and give that size", () => {
+    expect(S.SAMPLES.map((x) => x.name).sort()).toEqual(readdirSync(SAMPLE_DIR).sort());
+    for (const { name, bytes } of S.SAMPLES) expect(bytes, name).toBe(statSync(join(SAMPLE_DIR, name)).size);
   });
 
   it('holds the buttons from the first click, so a second click opens nothing twice', async () => {
@@ -65,7 +129,7 @@ describe('the sample ride', () => {
     const sample = screen.getByRole('button', { name: 'Try the samples' }) as HTMLButtonElement;
     fireEvent.click(sample);
     expect(sample.disabled).toBe(true);
-    expect(screen.getByText('Reading files…')).toBeTruthy();
+    expect(screen.getByRole('progressbar', { name: 'Loading the samples…' })).toBeTruthy();
     await act(async () => { await vi.waitFor(() => expect(S.items.value).toHaveLength(2)); });
   });
 });
