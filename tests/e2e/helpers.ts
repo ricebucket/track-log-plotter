@@ -74,6 +74,40 @@ export async function wideFont(page: Page) {
 }
 
 /**
+ * How the selected card's last row stands: whether Export is just its icon, and its size; which labels are cut off;
+ * and whether one would be with Export's label back (put back for a moment to see, and never drawn).
+ */
+export function exportFit(row: Locator): Promise<{ icon: boolean; propsCut: boolean; exportCut: boolean; wouldCut: boolean; box: number[] }> {
+  return row.evaluate((el) => {
+    const labels = () => [...el.querySelectorAll<HTMLElement>('.btn-label')].filter((l) => getComputedStyle(l).position !== 'absolute');
+    const isCut = (l: HTMLElement | undefined) => !!l && l.scrollWidth > l.clientWidth;
+    const icon = el.hasAttribute('data-export-icon');
+    const exp = el.querySelector('.export > button')!;
+    const box = exp.getBoundingClientRect();
+    const now = labels();
+    const propsCut = isCut(now.find((l) => !exp.contains(l))), exportCut = isCut(now.find((l) => exp.contains(l)));
+    el.removeAttribute('data-export-icon');
+    const wouldCut = labels().some(isCut);
+    if (icon) el.setAttribute('data-export-icon', '');
+    return { icon, propsCut, exportCut, wouldCut, box: [Math.round(box.width), Math.round(box.height)] };
+  });
+}
+
+/**
+ * Checks the selected card's last row against its rule, Export's label only where it fits: Export is just its icon,
+ * as wide as the trash, exactly when its label would cut a label off; its own label is never the one cut off; and
+ * beside it, no label is. Gives what it found.
+ */
+export async function expectExportFits(row: Locator): Promise<{ icon: boolean; propsCut: boolean }> {
+  const s = await exportFit(row);
+  expect(s.icon).toBe(s.wouldCut);
+  expect(s.exportCut).toBe(false);
+  if (s.icon) expect(s.box).toEqual([32, 32]);
+  else expect(s.propsCut).toBe(false);
+  return { icon: s.icon, propsCut: s.propsCut };
+}
+
+/**
  * The color Safari on an iPhone (26 and later) gives the strip behind its bar at the top or bottom of the page, by the
  * rule read from WebKit (LocalFrameView::fixedContainerEdges): the element at the edge's middle, 4px in; the first
  * fixed or sticky element there or above it; that one's background color, if it spans 90% of the width and is over

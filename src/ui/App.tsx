@@ -18,6 +18,8 @@ import { NARROW, useMedia } from './hooks';
 
 const ACCEPT = '.gpx,.GPX,.nmea,.NMEA,.nma,.log,.LOG,.txt,.csv,.CSV';
 
+const finiteOr0 = (v: number | undefined) => (v !== undefined && Number.isFinite(v) ? v : 0);
+
 export function App({ Map }: { Map: ComponentType }) {
   // On a phone the time zone list also offers Local and UTC (the header has one zone button), and
   // there's no fix card on the map: the timeline's graphs show their values at the cursor instead.
@@ -62,18 +64,21 @@ export function App({ Map }: { Map: ComponentType }) {
 
   // Whether any track is loaded, rather than the list itself: a new name or trust share doesn't redraw the whole app.
   const loaded = useComputed(() => S.items.value.length > 0).value;
+  // Logs without times have no place on the timeline: with only those loaded, it doesn't show.
+  const timed = useComputed(() => S.items.value.some((x) => !x.track.timeless)).value;
   const clockItem = S.clockPicker.value ? S.items.value.find((x) => x.id === S.clockPicker.value) : undefined;
   // The time zone list's offsets are for the cursor's time as the list opens: read without following
   // the cursor, which would redraw the app and search the zones again at every move.
-  const zoneAt = S.zoneOpen.value ? S.cursorT.peek() ?? S.selected.value?.track.derived.stats.start ?? 0 : 0;
-  const cls = ['app', S.panelMin.value || !loaded ? 'panel-min' : '', S.timelineMin.value || !loaded ? 'timeline-min' : ''].filter(Boolean).join(' ');
+  // (A log without times has no start: 0 then, as with no track.)
+  const zoneAt = S.zoneOpen.value ? S.cursorT.peek() ?? finiteOr0(S.selected.value?.track.derived.stats.start) : 0;
+  const cls = ['app', S.panelMin.value || !loaded ? 'panel-min' : '', S.timelineMin.value || !timed ? 'timeline-min' : ''].filter(Boolean).join(' ');
   return (
     <div class={cls}>
       <Map />
       {loaded ? (
         <>
           {S.panelMin.value ? <PanelButton /> : <Panel />}
-          {S.timelineMin.value ? <TimelineButton /> : <Timeline />}
+          {timed && (S.timelineMin.value ? <TimelineButton /> : <Timeline />)}
           {!narrow && <Tooltip />}
           {S.picker.value && <SettingsSheet />}
           {S.zoneOpen.value && (

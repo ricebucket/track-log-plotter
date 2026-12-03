@@ -70,6 +70,21 @@ export function focusAfterRender(find: () => HTMLElement | null | undefined) {
   focusNext = find;
 }
 
+/** Buttons that take the focus when they next appear: Minimize and Show replace each other (the pane and its pill). */
+const focusOnMount = new Set<string>();
+
+/** Asks the button `key` to take the focus when it appears, in place of the one pressed, which goes. */
+export function focusWhenShown(key: string) {
+  focusOnMount.add(key);
+}
+
+/** Gives the element the focus as it appears, when focusWhenShown(key) asked for it. */
+export function useFocusWhenShown(key: string, ref: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    if (focusOnMount.delete(key)) ref.current?.focus();
+  }, []);
+}
+
 /** A track row's main button (its name): where the keyboard goes back to after an action on the list. */
 export const rowButton = (id: string) => document.querySelector<HTMLElement>(`.track-row[data-track="${id}"] .track-main`);
 

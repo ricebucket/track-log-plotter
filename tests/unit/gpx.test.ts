@@ -56,7 +56,10 @@ describe('parseGpx', () => {
     const p = parseGpx(gpx(`<trk><trkseg>${pt(0, ext(5.5))}${pt(1, ext(6))}</trkseg></trk>`));
     expect(p.cols.speed[0]).toBeCloseTo(5.5);
     expect(p.notes).toContainEqual({ kind: 'speedUnit', unit: 'ms', inferred: false });
-    expect(p.notes).toContainEqual({ kind: 'ignored', fields: ['heartRate'] });
+    // Its heart rate is read too (it was listed as ignored).
+    expect([...p.cols.hr]).toEqual([140, 140]);
+    expect(p.fields).toContain('hr');
+    expect(p.notes.find((n) => n.kind === 'ignored')).toBeUndefined();
   });
 
   it('works out the unit of a vendor speed from the positions', () => {
@@ -83,10 +86,11 @@ describe('parseGpx', () => {
     expect(p.fields).toContain('flags');
   });
 
-  it('notes waypoints without a time and leaves them off', () => {
+  it('keeps a waypoint without a time: a marker on the map, with no place on the timeline', () => {
+    // It was left off and noted; raw data is kept (the user's rule).
     const p = parseGpx(gpx(`<wpt lat="40.78" lon="-73.96"><name>Plan</name></wpt><trk><trkseg>${pt(0)}${pt(1)}</trkseg></trk>`));
-    expect(p.flags).toEqual([]);
-    expect(p.notes).toContainEqual({ kind: 'timelessWaypoints', count: 1 });
+    expect(p.flags).toEqual([{ n: 1, t: NaN, lat: 40.78, lon: -73.96, name: 'Plan' }]);
+    expect(p.fields).toContain('flags');
   });
 
   it('starts a new segment at each trkseg', () => {
@@ -254,39 +258,51 @@ describe('reading odd or damaged GPX', () => {
     expect([p.cols.ele[1], p.cols.sats[1], p.cols.course[1]]).toEqual([21, 8, 90]);
   });
 
-  it('skips a point whose position is blank, off the Earth or 0, 0, and counts it with those without a position', () => {
+  it('leaves out a point with a blank or off-Earth position, one at 0, 0 far from the track, and no fix, counting each', () => {
     const bad = ['lat="" lon="-73.965"', 'lat="40.78" lon=""', 'lat="95.1" lon="-73.965"', 'lat="0" lon="0"'];
     const pts = bad.map((a, i) => `<trkpt ${a}><time>2026-06-14T13:05:0${i}Z</time></trkpt>`).join('');
     const p = parseGpx(trk(pts + pt(5) + pt(6) + pt(7, '<fix>none</fix>')));
     expect(p.cols.n).toBe(2);
-    expect(p.notes).toContainEqual({ kind: 'void', count: 5 });
+    expect(p.notes.filter((n) => ['void', 'badPosition', 'nullIsland'].includes(n.kind))).toEqual([
+      { kind: 'void', count: 1 }, { kind: 'badPosition', count: 3 }, { kind: 'nullIsland', count: 1 }]);
+    // 0, 0 is kept where the rest of the track comes within 100 km of it (a ship in the Gulf of Guinea, say).
+    const near = (i: number, lat: string, lon: string) => `<trkpt lat="${lat}" lon="${lon}"><time>2026-06-14T13:05:0${i}Z</time></trkpt>`;
+    const gulf = parseGpx(trk(near(0, '0.3', '0.4') + near(1, '0', '0') + near(2, '0.31', '0.41')));
+    expect([gulf.cols.n, gulf.notes.find((n) => n.kind === 'nullIsland')]).toEqual([3, undefined]);
   });
 
   it('notes points without a time apart from points without a position', () => {
     const p = parseGpx(trk(`<trkpt lat="40.7801" lon="-73.965"></trkpt><trkpt lat="40.7802" lon="-73.965"><ele>3</ele></trkpt>${pt(3, '<fix>none</fix>')}${pt(4)}${pt(5)}`));
+    // Points without a time among timed ones are the only timeless points left out (the user's rule).
     expect(p.cols.n).toBe(2);
-    expect(p.notes.filter((n) => n.kind === 'timeless' || n.kind === 'void')).toEqual([{ kind: 'void', count: 1 }, { kind: 'timeless', count: 2 }]);
-    expect(noteText({ kind: 'timeless', count: 2 })).toBe('2 fixes without a time were skipped.');
-    expect(noteText({ kind: 'timeless', count: 1 })).toBe('1 fix without a time was skipped.');
+    expect(p.notes.filter((n) => n.kind === 'timeless' || n.kind === 'void')).toEqual([{ kind: 'timeless', count: 2 }, { kind: 'void', count: 1 }]);
+    expect(noteText({ kind: 'timeless', count: 2 })).toBe("2 points without a time were left out: the log's other points have times.");
+    expect(noteText({ kind: 'timeless', count: 1 })).toBe("1 point without a time was left out: the log's other points have times.");
   });
 
-  it('notes fixes with the same time as the fix before, wherever they are', () => {
-    // The second fix at 13:05:01 is somewhere else, but at the same time: it is skipped, and the note says why.
+  it('keeps fixes with the same time as the fix before, wherever they are, and notes them', () => {
+    // The second fix at 13:05:01 is somewhere else, but at the same time: it was skipped. Now kept (the user's rule).
     const p = parseGpx(trk(pt(0) + pt(1) + pt(1).replace('lat="40.78010"', 'lat="40.78090"') + pt(2)));
-    expect(p.cols.n).toBe(3);
-    expect(p.notes).toContainEqual({ kind: 'duplicates', count: 1 });
-    expect(noteText({ kind: 'duplicates', count: 1 })).toBe('1 fix with the same time as the fix before was skipped.');
-    expect(noteText({ kind: 'duplicates', count: 3 })).toBe('3 fixes with the same time as the fix before were skipped.');
-    expect(translate('zh', 'note.duplicates', { n: 3 })).toBe('跳过了 3 个与前一个定位点时间相同的定位点。');
+    expect(p.cols.n).toBe(4);
+    expect(p.cols.lat[2]).toBe(40.7809);
+    expect(p.notes).toContainEqual({ kind: 'sameTime', count: 1 });
+    expect(noteText({ kind: 'sameTime', count: 1 })).toBe("1 fix has the same time as the fix before it. It's kept.");
+    expect(noteText({ kind: 'sameTime', count: 3 })).toBe("3 fixes have the same time as the fix before them. They're kept.");
+    expect(translate('zh', 'note.sameTime', { n: 3 })).toBe('有 3 个定位点与前一个定位点时间相同。已保留。');
   });
 
-  it('says a file with positions but no times may be a planned route, rather than that it has no fixes', () => {
-    const route = gpx('<rte><name>Loop</name><rtept lat="40.7681" lon="-73.9812"/><rtept lat="40.7690" lon="-73.9800"/></rte>');
-    expect(parseText(route, 'plan.gpx')).toEqual({ ok: false, file: 'plan.gpx', error: 'noTimes' });
-    expect(parseText(trk('<trkpt lat="40.7681" lon="-73.9812"/><trkpt lat="40.7690" lon="-73.9800"><ele>3</ele></trkpt>'), 'a.gpx'))
-      .toEqual({ ok: false, file: 'a.gpx', error: 'noTimes' });
-    expect(translate('en', 'toast.error.noTimes', { file: 'plan.gpx' })).toBe('plan.gpx has positions but no times: it may be a planned route, not a recorded track.');
-    expect(translate('zh', 'toast.error.noTimes', { file: 'plan.gpx' })).toBe('plan.gpx 有位置但没有时间：它可能是规划的路线，而不是记录的轨迹。');
+  it('opens a file with positions but no times (a planned route, say), in the file\'s order, without a timeline', () => {
+    // It was refused as a file without times. Raw data is kept (the user's rule).
+    const opened = (text: string, file: string) => { const r = parseText(text, file); if (!r.ok) throw new Error(r.error); return r.track; };
+    const route = opened(gpx('<rte><name>Loop</name><rtept lat="40.7681" lon="-73.9812"/><rtept lat="40.7690" lon="-73.9800"/></rte>'), 'plan.gpx');
+    expect([route.cols.n, route.timeless, route.name]).toEqual([2, true, 'Loop']);
+    expect(route.notes).toEqual(expect.arrayContaining([{ kind: 'noTimes' }, { kind: 'route' }]));
+    expect(noteText({ kind: 'noTimes' })).toBe("This file has no times: its points are drawn in the file's order, and it has no place on the timeline.");
+    const track = opened(trk('<trkpt lat="40.7681" lon="-73.9812"/><trkpt lat="40.7690" lon="-73.9800"><ele>3</ele></trkpt>'), 'a.gpx');
+    expect([track.cols.n, track.timeless, [...track.cols.ele]]).toEqual([2, true, [NaN, 3]]);
+    // No speed, no duration, no date: nothing to work them out from. Its distance it has.
+    expect([track.derived.has.speed, track.derived.stats.start, track.derived.stats.durationS]).toEqual([false, NaN, NaN]);
+    expect(track.derived.stats.distanceM).toBeGreaterThan(100);
     // No positions at all, or times without them, is no fixes.
     expect(parseText(gpx('<metadata><name>Nothing</name></metadata>'), 'b.gpx')).toEqual({ ok: false, file: 'b.gpx', error: 'empty' });
     expect(parseText(trk('<trkpt lat="" lon=""><time>2026-06-14T13:05:00Z</time></trkpt><trkpt lat="0" lon="0"/>'), 'c.gpx')).toEqual({ ok: false, file: 'c.gpx', error: 'empty' });

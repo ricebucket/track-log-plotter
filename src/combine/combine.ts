@@ -22,7 +22,8 @@
 //     when the log loaded (derived.accuracy).
 //  4. (A logger that repeats its last position while it has no new one has
 //     those repeats dropped when its file is read: see parse/gpx.)
-//  5. Each logger's typical error from the spread between the logs.
+//  5. Each logger's typical error from the spread between the logs (at accuracy
+//     factor 1; the card shows it at the log's middle factor).
 //  6. A log too far from the others to be believed is left out at that second,
 //     judged among the logs that count there: those trusted above 0%, or the
 //     others where none of those has a fix. So a log at 0% never decides which
@@ -39,6 +40,8 @@
 //     across (the height may jump there by that offset).
 import type { Columns, FieldKey, LoadedTrack } from '../model/types';
 import { derive } from '../derive/derive';
+import { median } from '../derive/geo';
+import { timeView } from '../state/timeview';
 
 export const MAX_LOGS = 3;
 /** Expected errors never go below this (m). */
@@ -68,7 +71,9 @@ export interface ComboSource {
   clockS: number;
   /** Its trust share, 0..1; the shares add up to 1. */
   trust: number;
-  /** Its typical error in metres, from the spread between the logs. */
+  /** Its typical error in metres, from the spread between the logs: the error of its middle fix, at the median of
+   * its accuracy factor (so a log whose fixes are mostly corrected shows its corrected error). NaN where it shares
+   * too little time with the others to tell (it is weighted as 1 m then, or 0.5 m alone with one other). */
   typicalM: number;
   /** Its share of the combined track: its share of the weight at each second, averaged over every second (the shares add up to 1). */
   share: number;
@@ -97,35 +102,43 @@ export function isCombined(t: LoadedTrack): t is ComboTrack {
 
 export type CheckResult =
   | { ok: true }
-  | { ok: false; reason: 'count' | 'combined' | 'noOverlap' }
+  | { ok: false; reason: 'count' | 'combined' | 'noOverlap' | 'timeless' }
   /** a, b: the two logs that are one recording. */
   | { ok: false; reason: 'duplicate'; a: number; b: number }
-  /** log: the one whose time zone to check; overlap: whether the logs share any time as they are. */
+  /** log: the one whose time zone to check; overlap: whether each log shares time with another as they are. */
   | { ok: false; reason: 'zone'; log: number; overlap: boolean };
 
 /**
  * Instant checks before combining: no pass through the fixes. `zoneChecked`: the user has been asked to check
- * the time zone of a log that may be read in the wrong one, and combines anyway.
+ * the time zone of a log that may be read in the wrong one, and combines anyway. Each log must share time with
+ * another: of three, two that hand over to each other (one phone's log ending as the next one's starts) each
+ * share it with the third.
  */
 export function checkCombine(tracks: LoadedTrack[], zoneChecked = false): CheckResult {
   if (tracks.length < 2 || tracks.length > MAX_LOGS) return { ok: false, reason: 'count' };
   if (tracks.some(isCombined)) return { ok: false, reason: 'combined' };
+  // A log without times has no time to share.
+  if (tracks.some((x) => x.timeless)) return { ok: false, reason: 'timeless' };
   let zone: Extract<CheckResult, { reason: 'zone' }> | null = null;
+  // Bit k: log k shares time with another.
+  let meets = 0;
   for (let a = 0; a < tracks.length; a++) for (let b = a + 1; b < tracks.length; b++) {
-    const A = tracks[a].cols, B = tracks[b].cols;
-    const a0 = A.t[0], a1 = A.t[A.n - 1], b0 = B.t[0], b1 = B.t[B.n - 1];
+    const A = tracks[a].cols, B = tracks[b].cols, sa = tracks[a].derived.stats, sb = tracks[b].derived.stats;
+    // The first and last times (in time order: a log may have fixes earlier than the one before them).
+    const a0 = sa.start, a1 = sa.end, b0 = sb.start, b1 = sb.end;
     // The same recording: the same number of fixes over the same time, whatever the file type.
     if (A.n === B.n && a0 === b0 && a1 === b1) return { ok: false, reason: 'duplicate', a, b };
     const from = Math.max(a0, b0), to = Math.min(a1, b1), shared = Math.max(0, to - from);
     // to < from: no instant in common. (A log of one fix has no time to share, but may still lie inside the other.)
-    if (to < from || shared < Math.min(a1 - a0, b1 - b0) / 2) {
-      // A log whose file doesn't say its time zone may simply be read in the wrong one.
-      const log = tracks[a].clock !== undefined ? a : tracks[b].clock !== undefined ? b : -1;
-      if (log >= 0 && !zoneChecked) zone ??= { ok: false, reason: 'zone', log, overlap: shared > 0 };
-      else if (shared === 0) return { ok: false, reason: 'noOverlap' };
-    }
+    const little = to < from || shared < Math.min(a1 - a0, b1 - b0) / 2;
+    if (!little || shared > 0) meets |= (1 << a) | (1 << b);
+    // A log whose file doesn't say its time zone may simply be read in the wrong one.
+    const log = !little || zoneChecked ? -1 : tracks[a].clock !== undefined ? a : tracks[b].clock !== undefined ? b : -1;
+    if (log >= 0) zone ??= { ok: false, reason: 'zone', log, overlap: true };
   }
-  return zone ?? { ok: true };
+  const alone = meets !== (1 << tracks.length) - 1;
+  if (zone) return { ...zone, overlap: !alone };
+  return alone ? { ok: false, reason: 'noOverlap' } : { ok: true };
 }
 
 // ---------------------------------------------------------------- inputs
@@ -248,6 +261,12 @@ const CLOCK_MIN_MOVEMENT = 0.01;
  * clear it 4.5 to 10 times over, walks with turns and drives by far more.
  */
 const CLOCK_CLEAR = 5;
+/**
+ * The shifts that count toward that parabola: those comparing at least this share of the fixes the best shift
+ * compares. At road speeds, a shift far from the right one puts most fixes over 100 m apart, which are left out; the
+ * stops and turns left over make the gap look steadier there than it is, and the parabola would bend the wrong way.
+ */
+const CLOCK_KEEP = 0.9;
 
 /**
  * How many seconds `b`'s clock is moved to line up with the reference's (positive: its clock was fast), or NaN
@@ -275,7 +294,8 @@ export function clockShift(ref: Src, b: Src): number {
   const jm = spread[best + R - 1], j0 = spread[best + R], jp = spread[best + R + 1], den = jm - 2 * j0 + jp;
   if (!(den / 2 >= CLOCK_MIN_MOVEMENT && Number.isFinite(den))) return NaN;
   // Noise makes dips of its own beside the least: a real clock difference shows across the whole search instead.
-  if (!(fittedCurvature(spread, R) * R * R * Math.sqrt(count[best + R]) >= CLOCK_CLEAR * j0)) return NaN;
+  const kept = spread.map((y, k) => (count[k] >= CLOCK_KEEP * count[best + R] ? y : NaN));
+  if (!(fittedCurvature(kept, R) * R * R * Math.sqrt(count[best + R]) >= CLOCK_CLEAR * j0)) return NaN;
   return Math.max(-CLOCK_RANGE_S, Math.min(CLOCK_RANGE_S, best + Math.max(-0.5, Math.min(0.5, (jm - jp) / (2 * den)))));
 }
 
@@ -428,6 +448,10 @@ interface Prepared {
   ref: number; K: number; n: number;
   /** Each log's clock shift as applied (s), and as found (NaN where it couldn't be lined up, applied as 0). */
   shift: Float64Array; clock: Float64Array; T: Float64Array;
+  /** 1 for each log that shares enough time with another for its typical error to be measured. */
+  known: Uint8Array;
+  /** Each log's middle accuracy factor (the median over its fixes): its typical error, worked out at factor 1, is shown at this. */
+  mid: Float64Array;
   /** The clocks found for each log keeping its own, shared by every version: a change of trust that moves the clock-keeping log back finds them here. */
   clocks: Map<number, Float64Array>;
   lat0: number; lon0: number; kx: number; ky: number;
@@ -458,7 +482,8 @@ function prepare(tracks: LoadedTrack[], ref: number, checked: boolean, clocks: M
   const K = tracks.length;
   const lat0 = tracks[0].cols.lat[0], lon0 = tracks[0].cols.lon[0];
   const kx = 111_320 * Math.cos((lat0 * Math.PI) / 180), ky = 110_540;
-  const S = tracks.map((t) => toSrc(t, lat0, lon0));
+  // Each log by time: fixes earlier than the one before them, kept in the file's order, are taken in time order here.
+  const S = tracks.map((t) => toSrc(timeView(t), lat0, lon0));
 
   // 0. No clock difference, and the fixes taken at the same instants identical: the same recording. Every pair
   // is checked, and each the same way whichever log is the reference, so a change of trust can't find one later.
@@ -508,9 +533,9 @@ function prepare(tracks: LoadedTrack[], ref: number, checked: boolean, clocks: M
   // among all the logs takes out, nor the seconds where two of them disagreed but neither could be. (The combined
   // track leaves out among the logs that count at each second, which depends on trust: see finish.)
   const left = new Uint8Array(MK), dis = new Uint8Array(M), dist = new Float64Array(M);
-  const T = new Float64Array(K), all = (1 << K) - 1;
+  const T = new Float64Array(K), known = new Uint8Array(K), all = (1 << K) - 1;
   for (let pass = 0; pass < 2; pass++) {
-    const T2 = typicalErrors(S, x, y, now, left, dis, dist, K, M, pass === 0);
+    const T2 = typicalErrors(S, x, y, now, left, dis, dist, K, M, pass === 0, known);
     for (let k = 0; k < K; k++) T[k] = Math.sqrt(T2[k]);
     if (pass) break;
     for (let m = 0, b = 0; m < M; m++, b += K) {
@@ -548,8 +573,9 @@ function prepare(tracks: LoadedTrack[], ref: number, checked: boolean, clocks: M
     }
     srcLat.push(la); srcLon.push(lo);
   }
+  const mid = Float64Array.from(tracks, (tr) => { const m = median(tr.derived.accuracy); return m > 0 ? m : 1; });
   return {
-    ref, K, n, shift, clock, clocks, T, lat0, lon0, kx, ky, x, y, now, v, ele, crs,
+    ref, K, n, shift, clock, clocks, T, known, mid, lat0, lon0, kx, ky, x, y, now, v, ele, crs,
     idx: idx.slice(0, n), t, srcLat, srcLon, apart, eleOffset: elevationOffset(ele, K, ref, M),
   };
 }
@@ -619,7 +645,7 @@ function finish(tracks: LoadedTrack[], p: Prepared, trust: Float64Array, name: s
   const b = p.blank ??= { nan: new Float32Array(n).fill(NaN), none: new Int32Array(n).fill(-1), zero8: new Int8Array(n), zeroU8: new Uint8Array(n) };
   const cols: Columns = {
     n, t: p.t, lat, lon, ele: oEle, speed, course,
-    hdop: b.nan, vdop: b.nan, pdop: b.nan, sats: b.nan, fixq: b.zero8, geoid: b.nan, accel: b.nan,
+    hdop: b.nan, vdop: b.nan, pdop: b.nan, sats: b.nan, fixq: b.zero8, geoid: b.nan, accel: b.nan, hr: b.nan, steps: b.nan, hacc: b.nan, vacc: b.nan,
     line: b.none, lineEnd: b.none, seg: b.zeroU8,
   };
   const fields: FieldKey[] = ['time', 'position'];
@@ -627,7 +653,7 @@ function finish(tracks: LoadedTrack[], p: Prepared, trust: Float64Array, name: s
   fields.push('speed');
   if (course.some((c) => c === c)) fields.push('course');
   const combo: ComboInfo = {
-    sources: tracks.map((track, k) => ({ track, clockS: p.clock[k], trust: trust[k], typicalM: T[k], share: n ? shareSum[k] / n : 0 })),
+    sources: tracks.map((track, k) => ({ track, clockS: p.clock[k], trust: trust[k], typicalM: p.known[k] ? T[k] * p.mid[k] : NaN, share: n ? shareSum[k] / n : 0 })),
     ref: p.ref, use, srcLat: p.srcLat, srcLon: p.srcLon,
     disagree, eleOffset: p.eleOffset && { ...p.eleOffset },
   };
@@ -693,9 +719,10 @@ const MIN_SHARED_S = 30;
  * all three down; two are taken as equally accurate unless both report
  * standard HDOP. The first pass uses medians, so jumps don't inflate it; the
  * second skips the fixes left out and the seconds where two logs disagreed
- * (`dis`). `d`: room for M distances.
+ * (`dis`). `d`: room for M distances. known[k] becomes 1 when log k shares at
+ * least MIN_SHARED_S seconds with another, enough to measure its error.
  */
-function typicalErrors(S: Src[], x: Float64Array, y: Float64Array, now: Float64Array, left: Uint8Array, dis: Uint8Array, d: Float64Array, K: number, M: number, robust: boolean): Float64Array {
+function typicalErrors(S: Src[], x: Float64Array, y: Float64Array, now: Float64Array, left: Uint8Array, dis: Uint8Array, d: Float64Array, K: number, M: number, robust: boolean, known: Uint8Array): Float64Array {
   const s = new Float64Array(9), a = new Float64Array(9).fill(1), np = new Float64Array(9);
   for (let i = 0; i < K; i++) for (let j = i + 1; j < K; j++) {
     let n = 0, sum = 0, si = 0, sj = 0, maxD = 0;
@@ -712,6 +739,8 @@ function typicalErrors(S: Src[], x: Float64Array, y: Float64Array, now: Float64A
     s[i * 3 + j] = s[j * 3 + i] = robust ? (med * med) / Math.LN2 : sum / n;
     a[i * 3 + j] = si / n; a[j * 3 + i] = sj / n;
   }
+  for (let k = 0; k < K; k++) known[k] = 0;
+  for (let i = 0; i < K; i++) for (let j = i + 1; j < K; j++) if (np[i * 3 + j] >= MIN_SHARED_S) known[i] = known[j] = 1;
   const T2 = new Float64Array(K);
   if (K === 2) {
     if (S[0].standard && S[1].standard) {

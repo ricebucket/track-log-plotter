@@ -4,7 +4,7 @@
 import { useRef, useState } from 'preact/hooks';
 import { trackName, type TrackItem } from '../state/logic';
 import * as S from '../state/store';
-import { t } from '../state/store';
+import { sentences, t } from '../state/store';
 import type { ComboTrack } from '../combine/combine';
 import { LOG_COLORS } from '../color/palettes';
 import { fmtPercent } from '../format';
@@ -45,9 +45,9 @@ export function sharesText(trust: readonly number[], names: readonly string[]): 
 /** What a source at 0% trust still does (fills gaps), and what one with all the trust gets: never left out. */
 function zeroText(trust: readonly number[], names: readonly string[]): string | null {
   const zero = trust.flatMap((v, k) => (v < 0.005 ? [names[k]] : []));
-  const full = zero.length === trust.length - 1 ? ` ${t('combine.fullTrust', { k: names[trust.findIndex((v) => v >= 0.005)] })}` : '';
-  if (zero.length === 1) return t('combine.zeroOne', { k: zero[0] }) + full;
-  if (zero.length === 2) return t('combine.zeroTwo', { a: zero[0], b: zero[1], c: names[trust.findIndex((v) => v >= 0.005)] }) + full;
+  const full = zero.length === trust.length - 1 ? [t('combine.fullTrust', { k: names[trust.findIndex((v) => v >= 0.005)] })] : [];
+  if (zero.length === 1) return sentences(t('combine.zeroOne', { k: zero[0] }), ...full);
+  if (zero.length === 2) return sentences(t('combine.zeroTwo', { a: zero[0], b: zero[1], c: names[trust.findIndex((v) => v >= 0.005)] }), ...full);
   return null;
 }
 
@@ -67,7 +67,7 @@ export function CombinedLogs({ item, track }: { item: TrackItem; track: ComboTra
         {src.map((s, k) => {
           const on = item.logs?.[k] ?? true;
           const label = on ? t('combine.hideLog', { k: names[k] }) : t('combine.showLog', { k: names[k] });
-          const sub = [t('combine.counts', { p: fmtPercent(s.share, loc) }), t('combine.typical', { m: metresText(s.typicalM) })];
+          const sub = [t('combine.counts', { p: fmtPercent(s.share, loc) }), Number.isNaN(s.typicalM) ? t('combine.typicalUnknown') : t('combine.typical', { m: metresText(s.typicalM) })];
           if (!on) sub.push(t('combine.hidden'));
           return (
             <li key={k} class={on ? undefined : 'is-off'} data-log={names[k]}>

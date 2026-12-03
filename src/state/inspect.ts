@@ -1,6 +1,6 @@
 // What the inspector and the timeline readout show at the cursor.
 import type { LoadedTrack } from '../model/types';
-import { nearestIndex } from './logic';
+import { nearestFix, withinTimes } from './timeview';
 import { place } from '../derive/geo';
 
 export interface FixInfo {
@@ -28,6 +28,11 @@ export interface FixInfo {
   moreReadings: number;
   vdop: number;
   pdop: number;
+  /** The logger's estimated horizontal and vertical accuracy (m), heart rate (beats a minute) and step count, or NaN. */
+  hacc: number;
+  vacc: number;
+  hr: number;
+  steps: number;
   sats: number;
   fixq: number;
   course: number;
@@ -57,7 +62,9 @@ function readingsOf(tr: LoadedTrack, i: number): { shown: number[]; more: number
   const m = tr.motion, c = tr.cols;
   if (!m || !m.t.length) return { shown: [], more: 0 };
   const from = c.t[i];
-  const to = Math.min(i + 1 < c.n ? c.t[i + 1] : Infinity, from + 2000);
+  // Up to the next fix, or 2 s; a next fix in the file that is no later (kept out of order) leaves just the 2 s.
+  const next = i + 1 < c.n ? c.t[i + 1] : Infinity;
+  const to = Math.min(next > from ? next : Infinity, from + 2000);
   const lo = firstAtOrAfter(m.t, from), n = firstAtOrAfter(m.t, to) - lo;
   if (n <= SHOWN_READINGS) return { shown: Array.from(m.g.subarray(lo, lo + n)).sort((a, b) => a - b), more: 0 };
   const a = Float64Array.from(m.g.subarray(lo, lo + n));
@@ -71,10 +78,20 @@ function readingsOf(tr: LoadedTrack, i: number): { shown: number[]; more: number
 
 /** The fix nearest to a moment in the track's own clock, or null outside the track. */
 export function fixAt(tr: LoadedTrack, t: number, slackMs = 5000): FixInfo | null {
+  if (!withinTimes(tr, t, slackMs)) return null;
+  // Nearest in time, wherever it sits in the file's order (fixes earlier than the one before them stay there).
+  return fixOf(tr, nearestFix(tr, t));
+}
+
+/**
+ * Fix i of a track, by its place in the file. Its button press is the one at its time, or in a log without times,
+ * one logged at its very position.
+ */
+export function fixOf(tr: LoadedTrack, i: number): FixInfo {
   const c = tr.cols;
-  if (c.n === 0 || t < c.t[0] - slackMs || t > c.t[c.n - 1] + slackMs) return null;
-  const i = nearestIndex(c.t, t);
-  const flag = tr.flags.find((f) => Math.abs(f.t - c.t[i]) <= Math.max(1000, tr.derived.stats.intervalS * 500)) ?? null;
+  const flag = tr.flags.find(tr.timeless
+    ? (f) => f.lat === c.lat[i] && f.lon === c.lon[i]
+    : (f) => Math.abs(f.t - c.t[i]) <= Math.max(1000, tr.derived.stats.intervalS * 500)) ?? null;
   // The readout, the lanes and the other tracks' rows on the fix card never read the readings: find them only when asked.
   let rd: { shown: number[]; more: number } | null = null;
   const readings = () => (rd ??= readingsOf(tr, i));
@@ -82,6 +99,7 @@ export function fixAt(tr: LoadedTrack, t: number, slackMs = 5000): FixInfo | nul
     i, t: c.t[i], lat: c.lat[i], lon: c.lon[i], kmh: tr.derived.kmh[i], ele: c.ele[i],
     ellipsoid: c.ele[i] + c.geoid[i], grade: tr.derived.grade[i], hdop: c.hdop[i], vdop: c.vdop[i], pdop: c.pdop[i],
     sats: c.sats[i], fixq: c.fixq[i], course: c.course[i], accel: c.accel[i],
+    hacc: c.hacc[i], vacc: c.vacc[i], hr: c.hr[i], steps: c.steps[i],
     get readings() { return readings().shown; },
     get moreReadings() { return readings().more; },
     line: c.line[i], lineEnd: c.lineEnd[i], flag: flag ? flag.n : null,
@@ -94,7 +112,7 @@ export function fixAt(tr: LoadedTrack, t: number, slackMs = 5000): FixInfo | nul
  */
 export function hasFixNear(tr: LoadedTrack, t: number): boolean {
   const c = tr.cols;
-  if (c.n === 0) return false;
-  const i = nearestIndex(c.t, t);
+  const i = nearestFix(tr, t);
+  if (i < 0) return false;
   return Math.abs(c.t[i] - t) <= Math.max(5000, tr.derived.stats.intervalS * 3000);
 }

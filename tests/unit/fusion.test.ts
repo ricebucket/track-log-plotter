@@ -169,18 +169,34 @@ describe('Columbus Fusion logs', () => {
     expect(p.flags).toEqual([]);
   });
 
-  it('reads a DOP of 0 as missing, as in GPX and NMEA', () => {
+  it('reads a DOP of 0 as the file gives it, as in GPX and NMEA', () => {
+    // It was read as missing: a judgment that 0 is a placeholder (the user's rule: never interpret).
     const head = 'INDEX,TAG,DATE,TIME,LATITUDE N/S,LONGITUDE E/W,HEIGHT,SPEED,HEADING,FIX MODE,VALID,PDOP,HDOP,VDOP';
     const p = parseFusion([head, '1,T,260614,130500,40.7681N,73.9812W,25,10,90,3D,SPS,0.0,0.0,0.0', '2,T,260614,130501,40.7682N,73.9811W,25,10,90,3D,SPS,1.8,0.9,1.5', ''].join('\r\n'));
     expect(p.cols.n).toBe(2);
-    for (const k of ['pdop', 'hdop', 'vdop'] as const) expect(p.cols[k][0], k).toBeNaN();
+    for (const k of ['pdop', 'hdop', 'vdop'] as const) expect(p.cols[k][0], k).toBe(0);
     expect([p.cols.pdop[1], p.cols.hdop[1], p.cols.vdop[1]].map((v) => v.toFixed(1))).toEqual(['1.8', '0.9', '1.5']);
   });
 
-  it('counts fixes at 0, 0 or off the Earth with the ones without a position', () => {
+  it('reads the older layout\'s VALID and FIX MODE in any case, wherever in the field they say it', () => {
+    // [FIX MODE, VALID, fix quality]: corrected (2) where VALID says DGPS, else a fix (1) where FIX MODE says 2D or 3D.
+    const cases: [string, string, number][] = [
+      ['3D', 'SPS', 1], ['2d', '', 1], [' 3D ', 'SPS', 1], ['NO FIX', 'SPS', 0], ['1D', 'SPS', 0], ['D3', 'SPS', 0], ['23D', 'SPS', 1],
+      ['3 D', 'SPS', 0], ['', 'DGPS', 2], ['3D', ' dgps ', 2], ['NO FIX', 'xDgPsx', 2], ['3D', 'DGP', 1], ['3D', 'D G P S', 1],
+      // Upper-cased, ß is SS and ſ is S, as the reader has always read them; a full-width 3 is no 3.
+      ['3D', 'DGPß', 2], ['3D', 'DGPſ', 2], ['ß', 'SPS', 0], ['３D', 'SPS', 0], ['3ｄ', 'SPS', 0],
+    ];
+    const head = 'INDEX,TAG,DATE,TIME,LATITUDE N/S,LONGITUDE E/W,HEIGHT,SPEED,HEADING,FIX MODE,VALID';
+    const rows = cases.map(([mode, valid], i) => `${i + 1},T,260614,1305${String(i).padStart(2, '0')},40.768${i % 10}N,73.981${i % 10}W,25,10,90,${mode},${valid}`);
+    const p = parseFusion([head, ...rows, ''].join('\r\n'));
+    expect(Array.from(p.cols.fixq)).toEqual(cases.map(([, , q]) => q));
+  });
+
+  it('leaves out a fix at 0, 0 far from the track, one off the Earth, and a time without a position, counting each', () => {
     const p = parseFusion(HEAD + 'T,260614,130500,0,0,25,10,90\r\n,,130501,95.5,-73.9811,25,10,90\r\n,,130502,40.7683,-73.9810,25,10,90\r\n,,130503,,,25,10,90\r\n');
     expect(p.cols.n).toBe(1);
-    expect(p.notes).toContainEqual({ kind: 'void', count: 3 });
+    expect(p.notes.filter((n) => ['void', 'badPosition', 'nullIsland'].includes(n.kind))).toEqual([
+      { kind: 'void', count: 1 }, { kind: 'badPosition', count: 1 }, { kind: 'nullIsland', count: 1 }]);
   });
 
   it('counts the readings after a time without a position toward no fix', () => {
@@ -214,11 +230,14 @@ describe('Columbus Fusion logs', () => {
     expect(r.ok && r.track.format).toBe('fusion');
   });
 
-  it('says a log with positions but no times has no times, not merely no fixes', () => {
-    const timeless = parseText(HEAD + 'T,,,40.7681,-73.9812,25,10,90\r\n,,,40.7682,-73.9811,25,10,90\r\n', 'log.CSV');
-    expect(timeless).toEqual({ ok: false, file: 'log.CSV', error: 'noTimes' });
+  it('opens a log with positions but no times, in the file\'s order, without a timeline', () => {
+    // It was refused as a log without times; raw data is kept (the user's rule).
+    const opened = (text: string) => { const r = parseText(text, 'log.CSV'); if (!r.ok) throw new Error(r.error); return r.track; };
+    const timeless = opened(HEAD + 'T,,,40.7681,-73.9812,25,10,90\r\n,,,40.7682,-73.9811,25,10,90\r\n');
+    expect([timeless.cols.n, timeless.timeless, timeless.clock]).toEqual([2, true, undefined]);
+    expect(timeless.notes).toContainEqual({ kind: 'noTimes' });
     // A time that can't be read counts as none; times without positions are no fixes.
-    expect(parseText(HEAD + 'T,260614,1305,40.7681,-73.9812,25,10,90\r\n', 'log.CSV')).toEqual({ ok: false, file: 'log.CSV', error: 'noTimes' });
+    expect(opened(HEAD + 'T,260614,1305,40.7681,-73.9812,25,10,90\r\n').timeless).toBe(true);
     expect(parseText(HEAD + 'T,260614,130500,,,25,10,90\r\n,,130501,,,25,10,90\r\n', 'log.CSV')).toEqual({ ok: false, file: 'log.CSV', error: 'empty' });
   });
 });
@@ -241,9 +260,10 @@ describe('GPX routes with times', () => {
     expect(p.notes).not.toContainEqual({ kind: 'route' });
   });
 
-  it('without times can\'t become a track', () => {
+  it('without times open as a log without times', () => {
+    // A planned route was refused; it opens, drawn in the file's order (the user's rule).
     const p = parseGpx(rte('<rtept lat="40.7681" lon="-73.9812"/><rtept lat="40.7682" lon="-73.9811"/>'));
-    expect(p.cols.n).toBe(0);
+    expect([p.cols.n, p.timeless, p.name]).toEqual([2, true, 'Ride']);
   });
 });
 

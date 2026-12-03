@@ -1,11 +1,15 @@
 // The phone layout, in a Pixel 7-sized Chromium (see playwright.config.ts).
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { iPhoneBleed, mapSettled, open, overlap, pillSides, safariStrip, stubNetwork, swipeUp, twist, wideFont } from './helpers';
+import { expectExportFits, exportFit, iPhoneBleed, mapSettled, open, overlap, pillSides, safariStrip, stubNetwork, swipeUp, textLines, twist, wideFont } from './helpers';
 
 test.beforeEach(async ({ page }) => {
   await stubNetwork(page);
   await page.goto('./');
 });
+
+/** On a phone the list's sheet and the timeline start minimized: these open them. */
+const showList = (page: Page) => page.getByRole('button', { name: 'Show the panel' }).click();
+const showTimeline = (page: Page) => page.getByRole('button', { name: 'Show the timeline' }).click();
 
 test('centers the title in its pill on the start screen', async ({ page }) => {
   const [left, right] = await pillSides(page);
@@ -30,6 +34,7 @@ test('keeps the map credits clear of the title and the start card on the start s
 
 test('hides the bottom sheet with a down arrow, as the timeline, and brings it back with the sheet icon pointing up', async ({ page }) => {
   await page.getByRole('button', { name: 'Try the samples' }).click();
+  await showList(page);
   const hide = page.getByRole('button', { name: 'Minimize the panel' });
   await expect(hide.locator('path')).toHaveAttribute('d', 'M5 7l4 4 4-4');
   await hide.click();
@@ -41,6 +46,7 @@ test("gives the sheet's whole height to the list: no title bar, and Minimize at 
   // A dark title bar took a row of the sheet, and its icon didn't read as Minimize: at the top right of the list was Add.
   await wideFont(page);
   await page.getByRole('button', { name: 'Try the samples' }).click();
+  await showList(page);
   await expect(page.getByText('2 of 3 shown · 2 loaded')).toBeVisible();
   await expect(page.locator('.panel-head')).toHaveCount(0);
   const hide = page.getByRole('button', { name: 'Minimize the panel' });
@@ -72,6 +78,7 @@ test("runs the map and the sheet on beneath Safari's bottom address bar, with no
   expect(await below('.map')).toBe(160);
   // The sheet ends at the bottom of the window; its color goes on below, as a shadow in its own color.
   await page.getByRole('button', { name: 'Try the samples' }).click();
+  await showList(page);
   await expect(page.getByText('2 of 3 shown · 2 loaded')).toBeVisible();
   expect(await safariStrip(page, 'bottom')).toEqual({ color: pageColor, from: 'body' });
   expect(await below('.panel')).toBe(0);
@@ -92,8 +99,17 @@ test("fits the tracks into the part of the map in the window, though the map run
   await page.getByRole('button', { name: 'Try the samples' }).click();
   await mapSettled(page);
   const vp = page.viewportSize()!;
+  const fitted = async () => (await page.locator('.map').getAttribute('data-fit-box'))!.split(' ').map(Number);
+  // Both panes minimized, as a phone starts: centered between the margins of the window (70px at the top, 40px at the
+  // bottom), not of the map.
+  const [, top0, , bottom0] = await fitted();
+  expect(Math.abs((top0 + bottom0) / 2 - (70 + vp.height - 40) / 2)).toBeLessThanOrEqual(2);
+  // With the list's sheet open, fitted again.
+  await showList(page);
+  await page.getByRole('button', { name: 'Fit the tracks' }).click();
+  await mapSettled(page);
   const sheetTop = (await page.locator('.panel').boundingBox())!.y;
-  const [x0, y0, x1, y1] = (await page.locator('.map').getAttribute('data-fit-box'))!.split(' ').map(Number);
+  const [x0, y0, x1, y1] = await fitted();
   // Centered between MapView's margins (70px at the top, 24px above the sheet, 40px at the left and 70px at the right
   // on a phone): not 80px lower, as at the middle of the map with the part beneath the bar.
   expect(Math.abs((y0 + y1) / 2 - (70 + sheetTop - 24) / 2)).toBeLessThanOrEqual(2);
@@ -112,6 +128,7 @@ test("keeps the page the window's size, though the map runs on past it: nothing 
   await page.evaluate(() => scrollTo(0, 120));
   expect(await scrolled()).toEqual([0, 0]);
   await page.getByRole('button', { name: 'Try the samples' }).click();
+  await showList(page);
   await expect(page.getByText('2 of 3 shown · 2 loaded')).toBeVisible();
   // The part of the map beneath the bar, and a field in the time zone list.
   await page.locator('.map').evaluate((map) => {
@@ -141,6 +158,7 @@ test('opens the Options menu from the basemap button', async ({ page }) => {
 
 test('docks the panel as a bottom sheet and the timeline above it', async ({ page }) => {
   await page.getByRole('button', { name: 'Try the samples' }).click();
+  await showList(page);
   await expect(page.getByText('2 of 3 shown · 2 loaded')).toBeVisible();
   const vp = page.viewportSize()!;
   const panel = (await page.locator('.panel').boundingBox())!;
@@ -170,9 +188,10 @@ test("keeps the timeline's header inside the pane on narrow phones: the date and
   // An overnight log shows the date in the header: on a 360 px phone it pushed Minimize half off the screen, and
   // zoomed in on a 320 px one, entirely.
   await wideFont(page);
-  await page.evaluate(() => localStorage.setItem('tlp.prefs.v1', JSON.stringify({ timelineMin: false, zone: 'utc' })));
+  await page.evaluate(() => localStorage.setItem('tlp.prefs.v1', JSON.stringify({ zone: 'utc' })));
   await page.reload();
   await open(page, 'hudson-overnight.gpx');
+  await showTimeline(page);
   const head = page.locator('.tl-head'), hide = page.getByRole('button', { name: 'Minimize the timeline' });
   const fits = async (label: string) => {
     // The header settles a moment after the pane's width changes (it measures itself).
@@ -205,6 +224,7 @@ test("keeps the timeline's header inside the pane on narrow phones: the date and
 
 test('opens the color pane and the time zone list as bottom sheets', async ({ page }) => {
   await open(page, 'central-park-loop.nmea');
+  await showList(page);
   const vp = page.viewportSize()!;
   await page.getByRole('button', { name: /^Color/ }).click();
   const pane = (await page.getByRole('dialog', { name: 'Color, halo and timeline' }).boundingBox())!;
@@ -222,9 +242,39 @@ test('opens the color pane and the time zone list as bottom sheets', async ({ pa
   await expect(page.getByRole('button', { name: 'Time zone: UTC' })).toBeVisible();
 });
 
+test("keeps each part of the list's count on one line on a narrow phone: the row wraps between them", async ({ page }) => {
+  // With Minimize in the row, the count broke inside its parts: "2 of 3 shown · 2 / loaded", and 已 / 载入 in Chinese.
+  await page.setViewportSize({ width: 360, height: 780 });
+  await wideFont(page);
+  await open(page, 'central-park-loop.nmea', 'roosevelt-island-run.gpx');
+  await showList(page);
+  const parts = page.locator('.tracks-count > span');
+  await expect(parts).toHaveText(['2 of 3 shown', '2 loaded']);
+  for (const k of [0, 1]) expect(await textLines(parts.nth(k))).toBe(1);
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.evaluate(() => localStorage.setItem('tlp.prefs.v1', JSON.stringify({ lang: 'zh' })));
+  await page.reload();
+  await wideFont(page);
+  await open(page, 'central-park-loop.nmea', 'roosevelt-island-run.gpx');
+  await page.getByRole('button', { name: '展开面板' }).click();
+  await expect(parts).toHaveText(['显示 2/3 条', '已载入 2 条']);
+  for (const k of [0, 1]) expect(await textLines(parts.nth(k))).toBe(1);
+});
+
+test('says the date on the timeline slider for a log over two days, though the narrow header leaves it out', async ({ page }) => {
+  // A screen reader hears neither the ticks nor the header's date: the slider said "11:30:00 PM", then "12:34:05 PM".
+  await page.setViewportSize({ width: 360, height: 780 });
+  await open(page, 'hudson-overnight.gpx');
+  await showTimeline(page);
+  await expect(page.locator('.tl-head')).toHaveClass(/is-short/);
+  await expect(page.locator('.tl-time')).not.toContainText(',');
+  await expect(page.getByRole('slider', { name: 'Position on the timeline' })).toHaveAttribute('aria-valuetext', /^[A-Z][a-z]{2} \d{1,2}, \d/);
+});
+
 test("opens a file's own time zone list as a bottom sheet too, not beside the panel and off the screen", async ({ page }) => {
   // It took the desktop's place, right of the panel: at x 380 on a 412px phone.
   await open(page, 'central-park-loop-motion.csv');
+  await showList(page);
   await page.locator('.track-row[data-track="A"]').getByRole('button', { name: /^Properties/ }).click();
   await page.locator('[data-clock-trigger]').click();
   const vp = page.viewportSize()!;
@@ -234,6 +284,7 @@ test("opens a file's own time zone list as a bottom sheet too, not beside the pa
 
 test('opens the properties page at the top', async ({ page }) => {
   await open(page, 'central-park-loop-truncated.nmea');
+  await showList(page);
   await page.locator('.track-row[data-track="A"]').getByRole('button', { name: /^Properties/ }).click();
   await expect(page.getByRole('button', { name: 'Back' })).toBeInViewport();
   await expect(page.getByText('Last line cut off')).toBeVisible();
@@ -241,10 +292,25 @@ test('opens the properties page at the top', async ({ page }) => {
 
 test('explains a computed value on tap', async ({ page }) => {
   await open(page, 'central-park-loop.nmea');
+  await showList(page);
   await page.locator('.stats .computed-btn').first().tap();
   await expect(page.getByRole('tooltip')).toContainText('straight-line distances');
   await page.locator('.map').tap({ position: { x: 20, y: 200 } });
   await expect(page.getByRole('tooltip')).toHaveCount(0);
+});
+
+test('keeps the corrected-fix explanation inside the window on a phone on its side', async ({ page }) => {
+  // Explanations opened above their button whenever it was over 140 px down, however long they were: a long version
+  // of this one ran off the top of the window (see computed.test.tsx for where they open).
+  await page.setViewportSize({ width: 915, height: 412 });
+  await open(page, 'central-park-loop.nmea');
+  await showList(page);
+  await page.locator('.track-row[data-track="A"]').getByRole('button', { name: /^Properties/ }).click();
+  await page.locator('dt', { hasText: 'Corrected fixes' }).locator('.computed-btn').tap();
+  await expect(page.getByRole('tooltip')).toContainText('A corrected fix is one');
+  const tip = (await page.getByRole('tooltip').boundingBox())!;
+  expect(tip.y).toBeGreaterThanOrEqual(0);
+  expect(tip.y + tip.height).toBeLessThanOrEqual(412);
 });
 
 /** A map button with a notice showing: clear of the notice, and what is at its center is the button itself. */
@@ -256,9 +322,11 @@ async function clearOf(page: Page, notice: Locator, button: Locator, name: strin
 }
 
 test('keeps the notices clear of Fit and the compass under the Options button', async ({ page }) => {
-  // A damaged file's notice across the top. The timeline starts minimized on a phone, so Fit is on the map.
+  // A damaged file's notices across the top: its problems, and one for each kind of point left out. The timeline
+  // starts minimized on a phone, so Fit is on the map.
   await open(page, 'damaged.nmea');
-  const notice = page.locator('.toasts .toast');
+  await expect(page.locator('.toasts .toast')).toHaveCount(3);
+  const notice = page.locator('.toasts');
   await expect(notice).toBeVisible();
   const fit = page.locator('.map-tools').getByRole('button', { name: 'Fit the tracks' });
   await clearOf(page, notice, fit, 'Fit the tracks');
@@ -266,8 +334,10 @@ test('keeps the notices clear of Fit and the compass under the Options button', 
   // With the timeline shown, Fit moves into it; with the map turned, the compass shows there instead.
   await page.getByRole('button', { name: 'Show the timeline' }).click();
   await expect(fit).toHaveCount(0);
+  // Turned on the map between the notices and the timeline.
   const vp = page.viewportSize()!;
-  await twist(page, vp.width / 2, vp.height * 0.3);
+  const below = (await notice.boundingBox())!, timeline = (await page.getByRole('region', { name: 'Timeline' }).boundingBox())!;
+  await twist(page, vp.width / 2, (below.y + below.height + timeline.y) / 2);
   const compass = page.getByRole('button', { name: 'Turn the map north up' });
   await expect(compass).toBeVisible();
   await clearOf(page, notice, compass, 'Turn the map north up');
@@ -293,11 +363,12 @@ test('keeps the map credits clear of the Options button, whichever basemap they 
 test('scrolls the lanes by touch on their labels, while a finger on a graph moves the cursor', async ({ page }) => {
   // A small phone on its side, with the halo graph: the lanes are taller than the pane, which scrolls them.
   await page.setViewportSize({ width: 568, height: 320 });
-  await page.evaluate(() => localStorage.setItem('tlp.prefs.v1', JSON.stringify({ timelineMin: false, haloGraph: true })));
+  await page.evaluate(() => localStorage.setItem('tlp.prefs.v1', JSON.stringify({ haloGraph: true })));
   await page.reload();
   await open(page, 'central-park-loop.nmea', 'central-park-loop-vendor.gpx', 'roosevelt-island-run.gpx');
-  await expect(page.locator('.tl-lanes > .lane')).toHaveCount(4);
-  const lanes = page.locator('.tl-lanes');
+  await showTimeline(page);
+  await expect(page.locator('.tl-lane-list > .lane')).toHaveCount(4);
+  const lanes = page.locator('.tl-lane-list');
   expect(await lanes.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(20);
   const scrolled = () => lanes.evaluate((el) => el.scrollTop);
   // On a graph, a swipe moves the cursor and leaves the lanes where they are.
@@ -310,13 +381,94 @@ test('scrolls the lanes by touch on their labels, while a finger on a graph move
   const box = (await lanes.boundingBox())!;
   await swipeUp(page, box.x + 30, box.y + box.height - 10, 80);
   await expect.poll(scrolled).toBeGreaterThan(0);
+  // The cursor line stays over the lanes in view, from top to bottom: it went off with the first screenful.
+  const pane = (await page.locator('.tl-lanes').boundingBox())!, line = (await page.locator('.tl-cursor').boundingBox())!;
+  expect([Math.round(line.y - pane.y), Math.round(line.y + line.height - (pane.y + pane.height))]).toEqual([-3, 0]);
 });
 
-test('minimizes both panes to two small buttons', async ({ page }) => {
-  await open(page, 'central-park-loop.nmea');
+test('stops the timeline below the Options button on a small phone on its side', async ({ page }) => {
+  // With three lanes the timeline reached up under the Options button, and a press on Minimize landed on Options.
+  await page.setViewportSize({ width: 667, height: 320 });
+  await open(page, 'central-park-loop.nmea', 'central-park-loop-vendor.gpx', 'roosevelt-island-run.gpx');
+  await showList(page);
+  await showTimeline(page);
+  await expect(page.locator('.tl-lane-list > .lane')).toHaveCount(3);
+  const options = (await page.locator('.bm-button').boundingBox())!, timeline = (await page.locator('.timeline').boundingBox())!;
+  expect(timeline.y).toBeGreaterThanOrEqual(options.y + options.height);
+  const hide = page.getByRole('button', { name: 'Minimize the timeline' });
+  expect(await hide.evaluate((b) => {
+    const r = b.getBoundingClientRect(), at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return !!at && b.contains(at);
+  })).toBe(true);
+  // With the list minimized the timeline sits at the foot of the window, and keeps its height.
   await page.getByRole('button', { name: 'Minimize the panel' }).click();
-  await expect(page.locator('.panel')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Show the panel' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Show the timeline' })).toBeVisible();
-  await expect(page.getByText('Track Log Plotter')).toHaveCount(0);
+  await expect.poll(async () => (await page.locator('.timeline').boundingBox())!.height).toBeGreaterThan(timeline.height + 20);
+});
+
+test('starts with both panes minimized to two small buttons, either way up, whatever was open before', async ({ page }) => {
+  // The list's sheet and the timeline together leave a phone's map a strip (and on its side, the timeline half a lane).
+  const minimized = async () => {
+    await expect(page.locator('.map')).toHaveAttribute('data-lines', /^[1-9]/);
+    await expect(page.locator('.panel')).toHaveCount(0);
+    await expect(page.locator('.timeline')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Show the panel' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Show the timeline' })).toBeVisible();
+    await expect(page.getByText('Track Log Plotter')).toHaveCount(0);
+  };
+  await open(page, 'central-park-loop.nmea');
+  await minimized();
+  // Both opened, then the page loaded again: both minimized again.
+  await page.getByRole('button', { name: 'Show the panel' }).click();
+  await page.getByRole('button', { name: 'Show the timeline' }).click();
+  await expect(page.locator('.panel')).toHaveCount(1);
+  await expect(page.locator('.timeline')).toHaveCount(1);
+  await page.reload();
+  await open(page, 'central-park-loop.nmea');
+  await minimized();
+  // On its side, wider than the phone layout: the same.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.reload();
+  await open(page, 'central-park-loop.nmea');
+  await minimized();
+});
+
+test('moves a track by dragging its grip with a finger in select mode, without scrolling the list', async ({ page }) => {
+  await open(page, 'central-park-loop.nmea', 'roosevelt-island-run.gpx', 'lower-manhattan-walk.gpx');
+  await showList(page);
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  const order = () => page.locator('.track-row').evaluateAll((rows) => rows.map((r) => (r as HTMLElement).dataset.track));
+  await expect.poll(order).toEqual(['A', 'B', 'C']);
+  const pane = page.locator('.panel-body');
+  const scrolled = await pane.evaluate((el) => el.scrollTop);
+  // C's grip, dragged up with a finger past the middle of A's row.
+  const g = (await page.getByRole('button', { name: 'Move track C' }).boundingBox())!;
+  const a = (await page.locator('.track-row[data-track="A"]').boundingBox())!;
+  await swipeUp(page, g.x + g.width / 2, g.y + g.height / 2, g.y + g.height / 2 - (a.y + a.height * 0.3));
+  await expect.poll(order).toEqual(['C', 'A', 'B']);
+  expect(await pane.evaluate((el) => el.scrollTop)).toBe(scrolled);
+});
+
+test("opens the Export menu inside the window, from the track's card in the sheet", async ({ page }) => {
+  await open(page, 'central-park-loop.nmea');
+  await showList(page);
+  await page.getByRole('button', { name: 'Export' }).click();
+  const menu = page.getByRole('menu', { name: 'Export as' });
+  await expect(menu).toBeVisible();
+  const box = (await menu.boundingBox())!, vp = page.viewportSize()!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(vp.width);
+  expect(box.y + box.height).toBeLessThanOrEqual(vp.height);
+  // Both formats can be pressed where they are drawn.
+  for (const item of await menu.getByRole('menuitem').all()) await expect(item).toBeInViewport({ ratio: 1 });
+});
+
+test("shows Export's label only where it fits on a phone too: beside \"Properties & time zone\", just its icon", async ({ page }) => {
+  // The sheet starts minimized: its card's last row is fitted again once the sheet is shown.
+  await open(page, 'roosevelt-island-run.csv');
+  await showList(page);
+  const row = page.locator('.track-row.is-selected .card-actions');
+  await expect(row.getByRole('button', { name: 'Properties & time zone' })).toBeVisible();
+  await expect.poll(async () => (await exportFit(row)).icon).toBe(true);
+  await expectExportFits(row);
 });

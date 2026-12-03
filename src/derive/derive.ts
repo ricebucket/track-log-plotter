@@ -16,12 +16,41 @@ export function gapThreshold(intervalS: number): number {
   return Math.max(10, 5 * intervalS);
 }
 
+/** The usual step between fixes (s): the median of the steps forward in time (a step back, or none, isn't one). */
 export function medianInterval(cols: Columns): number {
   const dts = new Float64Array(Math.max(0, cols.n - 1));
   let k = 0;
-  for (let i = 1; i < cols.n; i++) { const d = (cols.t[i] - cols.t[i - 1]) / 1000; if (!cols.seg[i] && d - d === 0) dts[k++] = d; }
+  for (let i = 1; i < cols.n; i++) { const d = (cols.t[i] - cols.t[i - 1]) / 1000; if (!cols.seg[i] && d > 0 && d < Infinity) dts[k++] = d; }
   const m = quantilesIn(dts, k, [0.5])[0];
   return Number.isFinite(m) ? m : 1;
+}
+
+/**
+ * Each fix's index in time order (stable: fixes at the same time keep the
+ * file's order), for a log with fixes earlier than the one before them, which
+ * are kept in the file's order; null when the times already run in order, or
+ * there are none.
+ */
+export function timeOrder(t: Float64Array): Int32Array | null {
+  const n = t.length;
+  let inOrder = true;
+  for (let i = 1; i < n && inOrder; i++) if (t[i] < t[i - 1]) inOrder = false;
+  if (inOrder) return null;
+  return Int32Array.from({ length: n }, (_, i) => i).sort((a, b) => t[a] - t[b] || a - b);
+}
+
+type Numbers = Float64Array | Float32Array;
+/** a's values in time order. */
+function inTimeOrder<T extends Numbers>(a: T, order: Int32Array): T {
+  const b = new (a.constructor as new (n: number) => T)(a.length);
+  for (let k = 0; k < order.length; k++) b[k] = a[order[k]];
+  return b;
+}
+/** Values worked out in time order, put back in the file's order. */
+function inFileOrder<T extends Numbers>(a: T, order: Int32Array): T {
+  const b = new (a.constructor as new (n: number) => T)(a.length);
+  for (let k = 0; k < order.length; k++) b[order[k]] = a[k];
+  return b;
 }
 
 /** How many sorted values of a distribution each track keeps for the shared color steps (see spread()). */
@@ -47,7 +76,7 @@ const MAX_HEIGHT_M = 1e6;
  */
 export function derive(p: ParsedTrack): Derived {
   const c = p.cols, n = c.n;
-  const { t, lat, lon, ele, hdop, sats, speed, fixq, accel, seg } = c;
+  const { t, lat, lon, ele, hdop, sats, speed, fixq, accel, seg, hr, steps, hacc, vacc } = c;
 
   // ---- Pass 1: what the file holds, the bounds, and the values the medians and quantiles are picked from.
   const dts = new Float64Array(n > 1 ? n - 1 : 0);
@@ -55,6 +84,9 @@ export function derive(p: ParsedTrack): Derived {
   const NONE = new Float64Array(0);
   let hAll = NONE, h6 = NONE, sAll = NONE;
   const eleV = new Float32Array(n);
+  // Heart rates and step counts, gathered (like HDOP) only when the track has some.
+  const NONE32 = new Float32Array(0);
+  let hrV = NONE32, stV = NONE32, nhr = 0, nst = 0, nha = 0, nva = 0;
   let nd = 0, nh = 0, n6 = 0, ns = 0, ne = 0, hNonPos = 0, sNonPos = 0, withSats = 0, withSpeed = 0, fixKnown = 0, corrected = 0;
   let w = 180, s = 90, e = -180, nn = -90, anyEle = false, minEle = Infinity, maxEle = -Infinity, maxAccel = -Infinity;
   for (let i = 0; i < n; i++) {
@@ -65,7 +97,7 @@ export function derive(p: ParsedTrack): Derived {
     if (la > nn) nn = la;
     if (i > 0) {
       const d = (t[i] - t[i - 1]) / 1000;
-      if (!seg[i] && d - d === 0) dts[nd++] = d; // d - d === 0: finite
+      if (!seg[i] && d > 0 && d < Infinity) dts[nd++] = d; // a step forward in time
     }
     const h = hdop[i], sv = sats[i], ev = ele[i], f = fixq[i];
     if (sv >= 0) withSats++;
@@ -82,6 +114,11 @@ export function derive(p: ParsedTrack): Derived {
       if (ev - ev === 0) eleV[ne++] = ev;
     }
     if (speed[i] - speed[i] === 0) withSpeed++;
+    const hv = hr[i], st = steps[i];
+    if (hv - hv === 0) { if (hrV === NONE32) hrV = new Float32Array(n); hrV[nhr++] = hv; }
+    if (st - st === 0) { if (stV === NONE32) stV = new Float32Array(n); stV[nst++] = st; }
+    if (hacc[i] - hacc[i] === 0) nha++;
+    if (vacc[i] - vacc[i] === 0) nva++;
     if (f > 0) fixKnown++;
     if (f === 2) corrected++;
     if (accel[i] > maxAccel) maxAccel = accel[i];
@@ -130,11 +167,12 @@ export function derive(p: ParsedTrack): Derived {
       const a = j > 0 && !gap[j] ? j - 1 : j;
       const b = j < n - 1 && !gap[j + 1] ? j + 1 : j;
       const dt = (t[b] - t[a]) / 1000;
-      kmh[j] = a === b || dt <= 0 ? NaN : ((dist[b] - dist[a]) / dt) * 3.6;
+      // A lone fix between gaps has no speed of its own: call it standing still. Steps that go back in time, or take
+      // no time (or a log without times), have no speed: none is worked out.
+      kmh[j] = a === b ? 0 : dt > 0 ? ((dist[b] - dist[a]) / dt) * 3.6 : NaN;
     }
-    // A lone fix between gaps has no speed of its own: call it standing still.
-    let v = kmh[j];
-    if (!(v - v === 0)) kmh[j] = v = 0;
+    const v = kmh[j];
+    if (!(v - v === 0)) return;
     if (v > maxKmh) maxKmh = v;
     if (v >= MOVING_KMH) moving[nm++] = v;
   };
@@ -163,13 +201,25 @@ export function derive(p: ParsedTrack): Derived {
   }
   if (n) speedAt(n - 1);
 
-  // Without HDOP, satellites or corrected fixes it is 1 throughout: nothing to average.
-  const accuracy = hasH || hasS || corrected ? movingAverage(t, now, ACCURACY_SMOOTH_S) : now;
+  // Without HDOP, satellites or corrected fixes it is 1 throughout: nothing to average. Averages over time are worked
+  // out in time order (a log with fixes earlier than the one before them keeps the file's order); a log without times
+  // has none to average over.
+  const order = timeOrder(t), timeless = p.timeless === true;
+  const tOrd = order ? inTimeOrder(t, order) : t;
+  const accuracy = timeless || !(hasH || hasS || corrected) ? now
+    : order ? inFileOrder(movingAverage(tOrd, inTimeOrder(now, order), ACCURACY_SMOOTH_S), order) : movingAverage(t, now, ACCURACY_SMOOTH_S);
 
   // ---- Height: smoothed, never across a gap, nor (in a combined track) across a change in the logs giving it.
+  // Without times, the heights as recorded.
   let eleGap = gap;
   if (p.eleBreak) { eleGap = new Uint8Array(n); for (let i = 0; i < n; i++) eleGap[i] = gap[i] | p.eleBreak[i]; }
-  const eleS = smoothEle(c, eleGap);
+  let eleS: Float32Array;
+  if (timeless) eleS = Float32Array.from(ele);
+  else if (order) {
+    const gapT = new Uint8Array(n);
+    for (let k = 1; k < n; k++) if ((tOrd[k] - tOrd[k - 1]) / 1000 > gapS) gapT[k] = 1;
+    eleS = inFileOrder(smoothEle({ n, t: tOrd, ele: inTimeOrder(ele, order) } as Columns, gapT), order);
+  } else eleS = smoothEle(c, eleGap);
 
   // ---- Pass 3: grade over a 120 m window centered on each fix, and climb with hysteresis.
   const grade = new Float32Array(n).fill(NaN);
@@ -203,8 +253,9 @@ export function derive(p: ParsedTrack): Derived {
   }
   if (high - low >= CLIMB_HYSTERESIS) climb += high - low;
 
-  const start = n ? t[0] : 0;
-  const end = n ? t[n - 1] : 0;
+  // The first and last times (in time order); none for a log without times.
+  const start = timeless ? NaN : n ? tOrd[0] : 0;
+  const end = timeless ? NaN : n ? tOrd[n - 1] : 0;
   const stats: TrackStats = {
     distanceM, start, end, durationS: (end - start) / 1000, movingS,
     avgKmh: movingS > 0 ? (distanceM / movingS) * 3.6 : 0, maxKmh,
@@ -215,12 +266,14 @@ export function derive(p: ParsedTrack): Derived {
     bbox: n ? [w, s, e, nn] : [0, 0, 0, 0],
   };
   const has: Record<MeasureKey, boolean> = {
-    speed: n > 1, ele: ne > 0, grade: anyGrade, hdop: nh > 0, sats: ns > 0, fix: fixKnown > 0, accel: Number.isFinite(maxAccel),
+    speed: n > 1 && (!timeless || withSpeed > 0), ele: ne > 0, grade: anyGrade, hdop: nh > 0, sats: ns > 0, fix: fixKnown > 0, accel: Number.isFinite(maxAccel),
+    hr: nhr > 0, steps: nst > 0, hacc: nha > 0, vacc: nva > 0,
   };
   return {
     dist, kmh, speedFromFile, grade, gap, hdopRelative, hdopQ, stats, has,
     speedSpread: spread(moving, nm, SPREAD_SIZE), eleSpread: spread(eleV, ne, SPREAD_SIZE),
-    accuracy, hdopBase,
+    hrSpread: spread(hrV, nhr, SPREAD_SIZE), stepsSpread: spread(stV, nst, SPREAD_SIZE),
+    accuracy, hdopBase, order,
   };
 }
 

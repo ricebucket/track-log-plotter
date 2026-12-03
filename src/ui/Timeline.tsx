@@ -21,7 +21,7 @@ import { labeled, measureName, valueText } from './labels';
 import { Badge } from './Badge';
 import { IconChevronDown, IconClock, IconFit, IconPause, IconPlay, IconTarget, IconTimeline, IconZoomOut, IconZoomReset } from './icons';
 import { mapApi } from '../map/bridge';
-import { NARROW, useMedia } from './hooks';
+import { focusWhenShown, NARROW, useFocusWhenShown, useMedia } from './hooks';
 import { Computed } from './Computed';
 import { measureHint } from './TrackRow';
 import { explain } from './computedText';
@@ -276,6 +276,8 @@ export function Timeline() {
   // The pane is as tall as its lanes need (a combined track's sources add some): what sits above it, the
   // map's scale and credits and the time zone list, follows its height.
   const pane = useRef<HTMLElement>(null);
+  const hideBtn = useRef<HTMLButtonElement>(null);
+  useFocusWhenShown('timeline-hide', hideBtn);
   // The header's own width, which the panel beside the pane narrows: 0 until it is measured.
   const head = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState(0);
@@ -304,7 +306,7 @@ export function Timeline() {
     ro.observe(el);
     return () => { ro.disconnect(); app.style.removeProperty('--tl-h'); };
   }, []);
-  const vis = S.visible.value;
+  const vis = S.timedVisible.value;
   // Every track hidden: no time to show.
   const none = vis.length === 0;
   const sel = S.selected.value;
@@ -359,7 +361,7 @@ export function Timeline() {
       // when no shown track has data, and loops at the end of the shown range.
       if (!S.scrubbing.peek()) {
         const next = playStep(S.cursorT.value ?? t0, dt, t0, t1);
-        S.cursorT.value = skipGap(next, S.visible.peek(), S.offsets.peek(), t0, t1);
+        S.cursorT.value = skipGap(next, S.timedVisible.peek(), S.offsets.peek(), t0, t1);
       }
       raf = requestAnimationFrame(step);
     };
@@ -392,7 +394,7 @@ export function Timeline() {
   // The keyboard steps from fix to fix of any shown track (gaps skipped), a minute with Page Up and Down,
   // and to either end with Home and End; the slider's own steps of one interval would stall at gaps.
   const onScrubKey = (e: KeyboardEvent) => {
-    const shown = S.visible.peek(), offs = S.offsets.peek();
+    const shown = S.timedVisible.peek(), offs = S.offsets.peek();
     let to: number | null = null;
     switch (e.key) {
       case 'ArrowRight': case 'ArrowUp': to = stepFix(cursor, 1, shown, offs); break;
@@ -415,13 +417,13 @@ export function Timeline() {
   const onScrubInput = (value: number) => {
     const d = value - cursor;
     if (d !== 0 && Math.abs(d) <= step * 1.5) {
-      const to = stepFix(cursor, d > 0 ? 1 : -1, S.visible.peek(), S.offsets.peek());
+      const to = stepFix(cursor, d > 0 ? 1 : -1, S.timedVisible.peek(), S.offsets.peek());
       if (to !== null) { moveCursor(Math.min(t1, Math.max(t0, to))); return; }
     }
     moveCursor(value);
   };
   const moveCursor = (time: number, lane?: string | null) => {
-    const shown = S.visible.peek();
+    const shown = S.timedVisible.peek();
     const on = lane ? shown.find((x) => x.id === lane) : undefined;
     if (lane !== undefined) S.laneTrack.value = on ? on.id : null;
     pendingT.current = snapTime(time, on ? [on] : shown, S.offsets.peek());
@@ -538,7 +540,7 @@ export function Timeline() {
     const was = S.cursorT.peek();
     if (was !== null && (was < a || was > b)) {
       pendingT.current = null;
-      S.cursorT.value = snapInto(was, S.visible.peek(), S.offsets.peek(), a, b);
+      S.cursorT.value = snapInto(was, S.timedVisible.peek(), S.offsets.peek(), a, b);
     }
   };
 
@@ -573,6 +575,8 @@ export function Timeline() {
   // a track lined up at its start shows its own date, maybe in another season.
   const shownT = selFix ? selFix.t : cursor;
   const timeText = (multiDay && !short ? fmtDateClock : fmtClock)(shownT, z, loc);
+  // The slider says the date whenever the view spans days: a screen reader hears neither the ticks nor the header.
+  const sliderText = multiDay ? fmtDateClock(shownT, z, loc) : timeText;
   // Each tick on a round time of the zone's clock at its own time, so a daylight-saving change in
   // view keeps them round. Worked out when the view changes, not on every move of the cursor.
   const tickMarks = useMemo(() => {
@@ -600,7 +604,7 @@ export function Timeline() {
         )}
         {!compact && <span class="tl-divider" />}
         {!compact && <span class="tl-values mono">{readout}</span>}
-        {!compact && selFix && cur && !cur.track.derived.speedFromFile && <Computed text={explain.speedDerived()} />}
+        {!compact && selFix && cur && !cur.track.derived.speedFromFile && <Computed text={explain.speedDerived(cur.track)} />}
         <span class="grow" />
         {compact ? (
           // Compact, on a phone or in a narrow pane: one row of icons, and one time zone button.
@@ -642,7 +646,10 @@ export function Timeline() {
             <ZoneButtons at={cursor} />
           </>
         )}
-        <button type="button" class="icon-btn outline" aria-expanded="true" aria-label={t('timeline.hide')} title={t('timeline.hide')} onClick={() => { S.timelineMin.value = true; S.zoneOpen.value = false; }}>
+        <button
+          type="button" ref={hideBtn} class="icon-btn outline" aria-expanded="true" aria-label={t('timeline.hide')} title={t('timeline.hide')}
+          onClick={() => { focusWhenShown('timeline-show'); S.timelineMin.value = true; S.zoneOpen.value = false; }}
+        >
           <IconChevronDown size={16} />
         </button>
       </div>
@@ -650,6 +657,9 @@ export function Timeline() {
         class="tl-lanes" ref={lanesRef} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onWheel={onWheel}
         onPointerCancel={() => { drag.current = null; setBand(null); }} onDblClick={() => { S.timelineView.value = null; }}
       >
+        {/* The lanes in a list of their own, which scrolls on a phone: the cursor and the band, beside it, stay over
+            the lanes in view. */}
+        <div class="tl-lane-list">
         {vis.map((it) => {
           const tall = it.id === sel?.id || vis.length === 1;
           const fromStart = (offsets[it.id] ?? 0) !== 0 || (it.id === refId && anyShifted);
@@ -664,11 +674,12 @@ export function Timeline() {
             </Fragment>
           );
         })}
+        </div>
         {raw >= 0 && raw <= 1 && <div class="tl-cursor" style={{ left: `calc(${LW}px + (100% - ${LW}px) * ${frac})` }} />}
         {band && <div class="tl-band" style={{ left: `${band[0]}px`, width: `${band[1] - band[0]}px` }} aria-hidden="true" />}
         {!none && (
           <input
-            class="sr-only" type="range" aria-label={t('timeline.scrub')} aria-valuetext={timeText} min={t0} max={t1} step={step} value={cursor}
+            class="sr-only" type="range" aria-label={t('timeline.scrub')} aria-valuetext={sliderText} min={t0} max={t1} step={step} value={cursor}
             onInput={(e) => onScrubInput(Number((e.currentTarget as HTMLInputElement).value))}
             onKeyDown={onScrubKey}
           />
@@ -685,8 +696,14 @@ export function Timeline() {
 
 /** The minimized timeline: just a button that brings it back. */
 export function TimelineButton() {
+  // Minimize took the focus away with it: it goes to this button, which takes its place, and back the same way.
+  const btn = useRef<HTMLButtonElement>(null);
+  useFocusWhenShown('timeline-show', btn);
   return (
-    <button type="button" class="pane-pill timeline-pill" aria-expanded="false" aria-label={t('timeline.show')} title={t('timeline.show')} onClick={() => { S.timelineMin.value = false; }}>
+    <button
+      type="button" ref={btn} class="pane-pill timeline-pill" aria-expanded="false" aria-label={t('timeline.show')} title={t('timeline.show')}
+      onClick={() => { focusWhenShown('timeline-hide'); S.timelineMin.value = false; }}
+    >
       <IconTimeline />
     </button>
   );

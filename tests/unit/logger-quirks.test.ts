@@ -54,13 +54,14 @@ describe('logger quirks', () => {
     expect(tr.fields).toContain('ele');
   });
 
-  it('treats an HDOP of 0 as missing', () => {
+  it('keeps an HDOP of 0 as the file gives it', () => {
+    // It was read as missing: a judgment that 0 is a placeholder (the user's rule: never interpret).
     const tr = loaded(gpx(40, (i) => `<hdop>${i % 4 ? 1.2 : 0}</hdop>`));
-    expect(Number.isNaN(tr.cols.hdop[0])).toBe(true);
+    expect(tr.cols.hdop[0]).toBe(0);
     expect(tr.cols.hdop[1]).toBeCloseTo(1.2);
     const body = 'GNGGA,130000.00,4046.08572,N,07358.87242,W,1,08,0.0,25.4,M,-32.6,M,,';
     const nm = parseNmea(`$${body}*${nmeaChecksum(body)}\n`);
-    expect(Number.isNaN(nm.cols.hdop[0])).toBe(true);
+    expect(nm.cols.hdop[0]).toBe(0);
   });
 
   it('merges NMEA sentences of one second whose times have different decimals', () => {
@@ -77,7 +78,7 @@ describe('logger quirks', () => {
     expect(Array.from(p.cols.sats)).toEqual([9, 9, 9]);
     expect(Array.from(p.cols.hdop, (v) => v.toFixed(1))).toEqual(['0.9', '0.9', '0.9']);
     expect(Array.from(p.cols.lineEnd)).toEqual([3, 6, 9]);
-    expect(p.notes.filter((n) => n.kind === 'duplicates' || n.kind === 'void')).toEqual([]);
+    expect(p.notes.filter((n) => n.kind === 'sameTime' || n.kind === 'void')).toEqual([]);
   });
 
   it('notes fixes that report 0 satellites, and how many repeat the last position', () => {

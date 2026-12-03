@@ -75,6 +75,35 @@ describe("a label and its text, joined with the language's colon", () => {
   });
 });
 
+describe('sentences run together', () => {
+  it('after a space in English, and straight on after 。 in Chinese', async () => {
+    // Chinese got "。 " between two sentences, in explanations and in the notice for files that couldn't be read.
+    const { explain } = await import('../../src/ui/computedText');
+    expect(explain.maxSpeed(true)).toMatch(/\. [A-Z]/);
+    act(() => { S.lang.value = 'zh'; });
+    expect(explain.maxSpeed(true)).toMatch(/。\S/);
+    expect(explain.climb()).not.toMatch(/米 /);
+    render(<App Map={NoMap} />);
+    await act(() => S.openFiles([new File(['one'], 'one.txt'), new File(['two'], 'two.txt')]));
+    expect(screen.getByRole('alert').textContent).toContain('。two.txt');
+    expect(screen.getByRole('alert').textContent).not.toContain('。 ');
+  });
+});
+
+describe('the explanation beside the share of corrected fixes', () => {
+  it('says what a corrected fix is, in each language, in a couple of sentences', async () => {
+    // It said only "the share of fixes the file marks as corrected", then only where corrections come from: neither
+    // said what one is. Then it said so in 523 characters, twice the longest of the other explanations.
+    const { explain } = await import('../../src/ui/computedText');
+    const en = explain.corrected();
+    expect(en).toMatch(/^A corrected fix is one where the receiver reduced satellite clock, orbit and atmosphere errors using correction data from SBAS satellites or a ground station\. It is usually more accurate\.$/);
+    expect(en.length).toBeLessThan(explain.accel().length);
+    act(() => { S.lang.value = 'zh'; });
+    expect(explain.corrected()).toMatch(/^校正定位（差分定位）是接收机用 SBAS 星基增强卫星或地面基准站发来的改正数据，修正卫星时钟、轨道和大气误差后得到的定位，通常更准确。$/);
+    expect(explain.corrected().length).toBeLessThan(explain.accel().length);
+  });
+});
+
 describe("the fix card's readings of a crowded second", () => {
   it('say how many it lists out of how many, and count the rest, in each language', () => {
     const tr = crowded(5000);
@@ -90,6 +119,19 @@ describe("the fix card's readings of a crowded second", () => {
     act(() => { S.lang.value = 'zh'; });
     expect(readings().querySelector('.tip-more')!.textContent).toBe('另有 4,950 次');
     expect(named()).toBe('这一秒内 5,000 次读数中的 50 次，从最低到最大，已标出全部读数的中位数和最大值');
+  });
+
+  it("aren't listed for a second with a single reading, whose value is the one shown, and the note counts it as one", async () => {
+    // "All 1 readings in this second, … with the median and the strongest highlighted", and "recorded 1 readings a second".
+    S.addLoaded([crowded(1)]);
+    S.cursorT.value = S.items.value[0].track.cols.t[60];
+    tipXY.value = { x: 600, y: 300 };
+    render(<App Map={NoMap} />);
+    expect(document.querySelector('.tooltip .tip-readings')).toBeNull();
+    expect(document.querySelector('.tooltip')!.textContent).toContain('Acceleration');
+    const { noteText } = await import('../../src/ui/labels');
+    expect(noteText({ kind: 'motion', rate: 1 })).toBe("The logger's motion sensor recorded 1 reading a second. Pick Acceleration under Color or Halo to see it.");
+    expect(noteText({ kind: 'motion', rate: 10 })).toBe("The logger's motion sensor recorded 10 readings a second. Pick Acceleration under Color or Halo to see them.");
   });
 
   it('say "All" when every reading is listed', () => {

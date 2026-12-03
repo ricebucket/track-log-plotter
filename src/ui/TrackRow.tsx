@@ -3,12 +3,14 @@ import { useComputed } from '@preact/signals';
 import type { MeasureKey } from '../model/types';
 import { trackName, type TrackItem } from '../state/logic';
 import * as S from '../state/store';
-import { t } from '../state/store';
+import { sentences, t } from '../state/store';
 import { palette, haloExtra, haloStyle, CASING } from '../color/palettes';
 import { Badge } from './Badge';
 import { timeShares, type Scale } from '../color/scale';
 import { fmtDistance, fmtDuration, fmtPercent, fmtSpeed } from '../format';
 import { differentDays, fmtShortDate } from '../time/zones';
+import { DragHandle } from './Reorder';
+import { ExportButton } from './Export';
 import { formatName, labeled, measureName, measureTitle, nameTip, originalName, stepLabels, unitOf } from './labels';
 import { IconCheck, IconChevronRight, IconCopy, IconDoc, IconEye, IconEyeOff, IconTrash, IconWarn } from './icons';
 import { Computed } from './Computed';
@@ -45,18 +47,24 @@ function TrackRowView({ item }: { item: TrackItem }) {
   const st = tr.derived.stats;
   const loc = S.locale.value;
   const u = S.units.value;
-  const ramp = palette(item.fam, item.color, S.dark.value, S.single.value && item.vis);
+  // The strip shows the colors the scale uses: fix quality has a third only when a log has positions not measured.
+  const full = palette(item.fam, item.color, S.dark.value, S.single.value && item.vis);
+  const ramp = item.color === 'fix' ? full.slice(0, S.scaleFor(tr, 'fix').steps) : full;
   const problems = tr.problems.length;
+  // A log without times has no date: it says so instead.
   const sub = [
-    differentDays(st.start, st.end, S.zone.value)
-      ? `${fmtShortDate(st.start, S.zone.value, loc)} – ${fmtShortDate(st.end, S.zone.value, loc)}`
-      : fmtShortDate(st.start, S.zone.value, loc),
+    tr.timeless ? t('track.noTimes')
+      : differentDays(st.start, st.end, S.zone.value)
+        ? `${fmtShortDate(st.start, S.zone.value, loc)} – ${fmtShortDate(st.end, S.zone.value, loc)}`
+        : fmtShortDate(st.start, S.zone.value, loc),
     `${fmtDistance(st.distanceM, u, loc)} ${u === 'imperial' ? t('unit.mi') : t('unit.km')}`,
     // A combined track: its diamond and name say so; the line says how many logs.
     isCombined(tr) ? t('combine.logs', { n: tr.combo.sources.length }) : formatName(tr.format),
   ].join(' · ');
   // In select mode the eye is a tick box, and the whole row ticks it.
   const selecting = S.selecting.value;
+  // Whether there are other tracks to move past: the row doesn't redraw for every change to the list.
+  const movable = useComputed(() => S.items.value.length > 1).value;
   const tick = selecting && S.ticked.value.includes(item.id);
   // The selected track's name renames it: clicking it (or F2) turns it into a text box.
   const name = trackName(item);
@@ -125,6 +133,8 @@ function TrackRowView({ item }: { item: TrackItem }) {
             {inner}
           </button>
         )}
+        {/* In select mode, the grip moves the track up or down the list (with more than one track to move past). */}
+        {selecting && movable && <DragHandle item={item} />}
       </div>
       {S.limitNotice.value === item.id && (
         <div class="notice" role="status"><IconWarn size={14} /><span>{t('track.limit')}</span></div>
@@ -183,8 +193,9 @@ function TrackDetailsInline({ item }: { item: TrackItem }) {
   const u = S.units.value;
   const stats = [
     { label: t('stat.distance'), value: fmtDistance(st.distanceM, u, loc), unit: u === 'imperial' ? t('unit.mi') : t('unit.km'), hint: explain.distance() },
-    { label: t('stat.moving'), value: fmtDuration(st.movingS), unit: '', hint: explain.moving() },
-    { label: t('stat.avgSpeed'), value: fmtSpeed(st.avgKmh, u, loc), unit: unitOf('speed'), hint: explain.avgSpeed() },
+    // Without times there's no moving time, nor an average speed over it.
+    { label: t('stat.moving'), value: item.track.timeless ? '–' : fmtDuration(st.movingS), unit: '', hint: explain.moving() },
+    { label: t('stat.avgSpeed'), value: item.track.timeless ? '–' : fmtSpeed(st.avgKmh, u, loc), unit: item.track.timeless ? '' : unitOf('speed'), hint: explain.avgSpeed() },
   ];
   return (
     <div class="track-inline">
@@ -206,13 +217,45 @@ function TrackDetailsInline({ item }: { item: TrackItem }) {
           </button>
         </div>
       )}
-      <div class="card-actions">
-        {/* Files whose times have no zone: a reminder that the zone is set there. */}
-        <button type="button" id={`tlp-props-${item.id}`} class="btn-outline" onClick={() => S.openDetails(item.id)} onMouseEnter={fullTextIfCut(detailsLabel, (el) => el.querySelector('.btn-label'))}>
-          <IconDoc /><span class="btn-label">{detailsLabel}</span>
-        </button>
-        <RemoveButton item={item} />
-      </div>
+      <CardActions item={item} detailsLabel={detailsLabel} />
+    </div>
+  );
+}
+
+/**
+ * Properties, Export and Remove, on one row. Export shows its label only where
+ * it fits whole beside the others: beside "Properties & time zone", or while
+ * Remove? asks, Export is just its icon, as wide as the trash (its label still
+ * names it for screen readers). Each time the row changes (its labels, Remove?
+ * asking, its width, the web font arriving), Export's label is tried first and
+ * gives way if a label is then cut off; the browser draws only the outcome.
+ */
+function CardActions({ item, detailsLabel }: { item: TrackItem; detailsLabel: string }) {
+  const row = useRef<HTMLDivElement>(null);
+  const [asking, setAsking] = useState(false);
+  const loc = S.locale.value;
+  useLayoutEffect(() => {
+    const el = row.current;
+    if (!el) return;
+    const fit = () => {
+      el.removeAttribute('data-export-icon');
+      if ([...el.querySelectorAll('.btn-label')].some((l) => l.scrollWidth > l.clientWidth)) el.setAttribute('data-export-icon', '');
+    };
+    fit();
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fit);
+    ro?.observe(el);
+    const fonts = document.fonts as FontFaceSet | undefined;
+    fonts?.addEventListener('loadingdone', fit);
+    return () => { ro?.disconnect(); fonts?.removeEventListener('loadingdone', fit); };
+  }, [detailsLabel, asking, loc]);
+  return (
+    <div class="card-actions" ref={row}>
+      {/* Files whose times have no zone: a reminder that the zone is set there. */}
+      <button type="button" id={`tlp-props-${item.id}`} class="btn-outline" onClick={() => S.openDetails(item.id)} onMouseEnter={fullTextIfCut(detailsLabel, (el) => el.querySelector('.btn-label'))}>
+        <IconDoc /><span class="btn-label">{detailsLabel}</span>
+      </button>
+      <ExportButton item={item} />
+      <RemoveButton item={item} asking={asking} setAsking={setAsking} />
     </div>
   );
 }
@@ -221,8 +264,7 @@ function TrackDetailsInline({ item }: { item: TrackItem }) {
  * Removes the track on a second click: the first turns the trash icon into a
  * red "Remove?" for 4 seconds. Pressing anywhere else, or waiting, cancels.
  */
-function RemoveButton({ item }: { item: TrackItem }) {
-  const [asking, setAsking] = useState(false);
+function RemoveButton({ item, asking, setAsking }: { item: TrackItem; asking: boolean; setAsking: (on: boolean) => void }) {
   useEffect(() => {
     if (!asking) return;
     const timer = setTimeout(() => setAsking(false), 4000);
@@ -310,7 +352,7 @@ export function Legend({ item }: { item: TrackItem }) {
             <span class="mono muted">{fmtPercent(shares[i] ?? 0, S.locale.value)}</span>
           </div>
         ))}
-        <span class="legend-why"><Computed text={why ? `${why} ${explain.shares()}` : explain.shares()} /></span>
+        <span class="legend-why"><Computed text={why ? sentences(why, explain.shares()) : explain.shares()} /></span>
       </div>
     </div>
   );
@@ -321,11 +363,11 @@ export function measureHint(item: TrackItem, key: MeasureKey, scale: Scale): str
   if (key === 'grade') return explain.grade();
   if (key === 'hdop' && scale.relative) return explain.hdopRelative();
   if (key === 'speed') {
-    const steps = `${explain.steps()} ${scale.log ? explain.stepsLog(scale) : explain.stepsEven(scale)}`;
-    return item.track.derived.speedFromFile ? steps : `${explain.speedDerived()} ${steps}`;
+    const steps = sentences(explain.steps(), scale.log ? explain.stepsLog(scale) : explain.stepsEven(scale));
+    return item.track.derived.speedFromFile ? steps : sentences(explain.speedDerived(item.track), steps);
   }
-  if (key === 'ele') return explain.steps();
-  if (key === 'accel') return `${explain.accel()} ${explain.steps()}`;
+  if (key === 'ele' || key === 'hr' || key === 'steps') return explain.steps();
+  if (key === 'accel') return sentences(explain.accel(), explain.steps());
   return null;
 }
 

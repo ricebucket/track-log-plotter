@@ -85,13 +85,13 @@
 
 - **单元测试：** `tests/unit/`。
 - **组件测试：** `tests/component/`。在 happy-dom 中运行，地图用替身代替。
-- **性能测试：** `tests/unit/performance.test.ts` 以及 `tests/e2e/app.spec.ts` 中的一个浏览器测试，用一个合成的 10 小时 Columbus Fusion 运动数据记录（36,000 个定位点、360,000 次读数，约 10 MB）计时：读取文件、绘制加速度时间轴、缩放，以及定位点信息卡查找读数。每项测试的耗时超过其时限就会失败。这些时限都是笔记本电脑所需时间的数倍，因此较慢的 CI 机器也能通过，但如果改动让耗时失控就会失败。慢两三倍仍能通过，所以修改这部分代码时，请比较修改前后打印出的计时。运行 `npx vitest run tests/unit/performance.test.ts --silent=false` 可以看到计时结果。
+- **性能测试：** `tests/unit/performance.test.ts` 为随记录增长的工作计时：读取大型 GPX、NMEA 和 Columbus Fusion 记录（其中包括一个合成的 10 小时 Fusion 运动数据记录：36,000 个定位点、360,000 次读数，约 10 MB）、绘制和缩放它的加速度时间轴、定位点信息卡查找读数、合并长记录、把长记录导出为 GPX 和 KMZ、地图查找最近的定位点，以及专门构造的慢速输入。`tests/e2e/app.spec.ts` 中的一个浏览器测试会在构建好的应用中打开这个 10 小时记录。大多数检查的耗时超过时限就会失败，这些时限都是笔记本电脑所需时间的数倍，因此较慢的 CI 机器也能通过，但如果改动让耗时失控就会失败；少数检查与同一工作的较慢做法比较，或检查垃圾回收只占很小一部分时间。慢两三倍仍能通过，所以修改这部分代码时，请比较修改前后打印出的计时。运行 `npx vitest run tests/unit/performance.test.ts --silent=false` 可以看到计时结果。
 - **测试数据：** `tests/fixtures/`，全部是合成的。大部分是由 `scripts/make-fixtures.mjs` 生成的纽约市轨迹，`public/sample/` 中的示例轨迹也由它生成。曼哈顿下城的步行轨迹和斯坦福行车来自被 Git 忽略的 `track-generator/` 文件夹中的生成脚本，只提交它们写出的轨迹。
 - **隐私测试：** `tests/unit/privacy.test.ts` 会读取 Git 将要提交的每个文件（包括测试数据和示例轨迹），只要其中有坐标落在纽约市以外，测试就会失败。它读取的是文件文本本身，所以没有时间的航点、文件中的范围（bounds）或被跳过的行也都算在内，每种写法都会检查：GPX 属性、`lat:` 和 `lon:` 名称、NMEA、N/S/E/W 字母以及数字对。只有斯坦福行车的测试数据及其测试可以位于斯坦福。
 - **浏览器测试：** `tests/e2e/`。针对 http://localhost:4621/track-log-plotter/ 上构建好的网站运行，分为两个 Playwright 项目：`desktop`（Desktop Chrome）和 `phone`（Pixel 7）。
   - 对其他主机的请求（瓦片、样式、字体）都在本地应答，所以测试不会访问真实的服务器。
   - Chromium 通过 SwiftShader 使用 WebGL，相关参数已在 `playwright.config.ts` 中设置。
-  - 测试失败后，`npx playwright show-report` 会显示出错的地方，跟踪记录保存在 `test-results/` 中。
+  - 测试失败后，错误会打印出来，测试的跟踪记录保存在 `test-results/` 中：运行 `npx playwright show-trace test-results/<测试文件夹>/trace.zip` 可回放。在 GitHub 上，HTML 报告会附在失败的运行上（playwright-report）。
 
 ## 截图
 

@@ -92,7 +92,7 @@ describe('scales', () => {
   });
 
   it('defines a step count for every measure', () => {
-    expect(STEPS).toEqual({ speed: 5, ele: 5, grade: 5, hdop: 4, sats: 4, fix: 2, accel: 5 });
+    expect(STEPS).toEqual({ speed: 5, ele: 5, grade: 5, hdop: 4, hacc: 4, vacc: 4, sats: 4, fix: 2, accel: 5, hr: 5, steps: 5 });
   });
 });
 
@@ -100,7 +100,7 @@ describe('palettes', () => {
   it('uses broad multi-hue scales for a lone track', () => {
     expect(palette(1, 'speed', false, true)).toEqual(SINGLE.mag.light5);
     expect(palette(2, 'hdop', true, true)).toEqual(SINGLE.qual.dark4);
-    expect(palette(0, 'fix', false, true)).toEqual(SINGLE.fix.light2);
+    expect(palette(0, 'fix', false, true)).toEqual(SINGLE.fix.light3);
   });
 
   it('uses each track\'s own range when several are shown', () => {

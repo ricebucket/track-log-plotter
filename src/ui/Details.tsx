@@ -63,7 +63,7 @@ function SpeedUnitPick({ id, unit }: { id: string; unit: SpeedUnit }) {
   );
 }
 
-const FIELDS: FieldKey[] = ['time', 'position', 'ele', 'speed', 'course', 'hdop', 'vdop', 'pdop', 'sats', 'fix', 'geoid', 'accel', 'flags'];
+const FIELDS: FieldKey[] = ['time', 'position', 'ele', 'speed', 'course', 'hdop', 'vdop', 'pdop', 'hacc', 'vacc', 'sats', 'fix', 'geoid', 'accel', 'hr', 'steps', 'flags'];
 
 /**
  * The page's top line: Back, which returns the keyboard to the Properties
@@ -99,22 +99,27 @@ export function Details({ id }: { id: string }) {
   const u = S.units.value;
   const z = S.zone.value;
   const km = u === 'imperial' ? t('unit.mi') : t('unit.km');
-  // A track over more than one day shows both dates.
-  const multiDay = differentDays(st.start, st.end, z);
+  // A track over more than one day shows both dates (a log without times has none).
+  const multiDay = !tr.timeless && differentDays(st.start, st.end, z);
   const clock = multiDay ? fmtDateClock : fmtClock;
   // [label, value, how it was computed (null when it comes straight from the file)]
-  const rows: [string, string, string | null][] = [
+  // A log without times: no date, time, duration, moving time or speeds over time; its distance and heights it has.
+  const rows: [string, string, string | null][] = tr.timeless ? [
+    [t('details.date'), t('track.noTimes'), null],
+    [t('stat.distance'), `${fmtDistance(st.distanceM, u, loc)} ${km}`, explain.distance()],
+  ] : [
     [t('details.date'), multiDay ? `${fmtDate(st.start, z, loc)} – ${fmtDate(st.end, z, loc)}` : fmtDate(st.start, z, loc), null],
     [t('details.time'), `${clock(st.start, z, loc)} – ${clock(st.end, z, loc)} (${offsetLabel(st.start, z)})`, null],
     [t('details.duration'), fmtDuration(st.durationS), explain.duration()],
     [t('stat.moving'), fmtDuration(st.movingS), explain.moving()],
     [t('stat.distance'), `${fmtDistance(st.distanceM, u, loc)} ${km}`, explain.distance()],
     [t('stat.avgSpeed'), `${fmtSpeed(st.avgKmh, u, loc)} ${unitOf('speed')}`, explain.avgSpeed()],
-    [t('stat.maxSpeed'), `${fmtSpeed(st.maxKmh, u, loc)} ${unitOf('speed')}`, isCombined(tr) ? t('computed.combinedSpeed') : explain.maxSpeed(!tr.derived.speedFromFile)],
+    [t('stat.maxSpeed'), `${fmtSpeed(st.maxKmh, u, loc)} ${unitOf('speed')}`, isCombined(tr) ? t('computed.combinedSpeed') : explain.maxSpeed(!tr.derived.speedFromFile, tr)],
   ];
   if (st.climbM !== null) rows.push([t('stat.climb'), `${fmtEle(st.climbM, u, loc)} ${unitOf('ele')}`, explain.climb()]);
   if (st.minEle !== null && st.maxEle !== null) rows.push([t('stat.eleRange'), `${fmtEle(st.minEle, u, loc)}–${fmtEle(st.maxEle, u, loc)} ${unitOf('ele')}`, explain.eleRange()]);
-  rows.push([t('details.fixes'), t('details.fixesValue', { n: fmtNum(tr.cols.n, loc, 0, 0), every: fmtNum(st.intervalS, loc, 1, 0) }), explain.interval()]);
+  rows.push(tr.timeless ? [t('details.fixes'), fmtNum(tr.cols.n, loc, 0, 0), null]
+    : [t('details.fixes'), t('details.fixesValue', { n: fmtNum(tr.cols.n, loc, 0, 0), every: fmtNum(st.intervalS, loc, 1, 0) }), explain.interval()]);
   if (st.medianHdop !== null) rows.push([t('stat.medianHdop'), fmtNum(st.medianHdop, loc, 1, 1) + (tr.derived.hdopRelative ? t('measure.relativeSuffix') : ''), explain.medianHdop()]);
   if (st.medianSats !== null) rows.push([t('stat.medianSats'), fmtNum(st.medianSats, loc, 0, 0), explain.medianSats()]);
   if (st.maxAccel !== null) rows.push([t('stat.maxAccel'), `${fmtNum(st.maxAccel, loc, 2, 2)} ${t('unit.g')}`, explain.accel()]);
@@ -166,9 +171,14 @@ export function Details({ id }: { id: string }) {
           <ul class="flag-list">
             {tr.flags.map((f) => (
               <li key={f.n}>
-                <button type="button" class="flag-btn" onClick={() => S.seek(item.id, f.t)}>
-                  <IconFlag />#{f.n}<span class="mono muted">{clock(f.t, z, loc)}</span>{f.name && <span class="muted">{f.name}</span>}
-                </button>
+                {Number.isFinite(f.t) ? (
+                  <button type="button" class="flag-btn" onClick={() => S.seek(item.id, f.t)}>
+                    <IconFlag />#{f.n}<span class="mono muted">{clock(f.t, z, loc)}</span>{f.name && <span class="muted">{f.name}</span>}
+                  </button>
+                ) : (
+                  // A press the file gives no time (in a log without times, or a waypoint without one): no moment to go to.
+                  <span class="flag-btn flag-timeless"><IconFlag />#{f.n}{f.name && <span class="muted">{f.name}</span>}</span>
+                )}
               </li>
             ))}
           </ul>

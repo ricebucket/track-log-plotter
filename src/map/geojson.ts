@@ -3,6 +3,7 @@
 import type { Columns, LoadedTrack, MeasureKey } from '../model/types';
 import type { TrackItem } from '../state/logic';
 import { nearestIndex } from '../state/logic';
+import { nearestFix as fixNearTime, timeView, withinTimes } from '../state/timeview';
 import { hasFixNear } from '../state/inspect';
 import { haversine } from '../derive/geo';
 import { FORMAT_SHAPE } from '../color/shapes';
@@ -57,7 +58,8 @@ export function boundsIn(items: TrackItem[], offsets: Record<string, number>, ra
   let w = 180, s = 90, e = -180, n = -90, any = false;
   for (const it of items) {
     if (!it.vis) continue;
-    const c = it.track.cols, off = offsets[it.id] ?? 0;
+    // By time: a log with fixes earlier than the one before them is searched in time order; one without times has none in range.
+    const c = timeView(it.track).cols, off = offsets[it.id] ?? 0;
     let lo = 0, hi = c.n;
     while (lo < hi) { const mid = (lo + hi) >> 1; if (c.t[mid] + off < range[0]) lo = mid + 1; else hi = mid; }
     for (let i = lo; i < c.n && c.t[i] + off <= range[1]; i++) {
@@ -208,26 +210,34 @@ export function buildFlags(items: TrackItem[], _ctx?: MapCtx): FC<Point> {
   return fc(out);
 }
 
-/** One dot per visible track at the cursor time. */
-export function buildCursors(items: TrackItem[], offsets: Record<string, number>, axisT: number | null, ctx: MapCtx): FC<Point> {
+/** A track's dot at fix i, in the step its line is drawn in there (one-fix flickers smoothed): as the line and the fix card. */
+function dotColor(it: TrackItem, i: number, ctx: MapCtx): string {
+  const colors = palette(it.fam, it.color, ctx.dark, ctx.single);
+  if (it.color === 'none') return colors[0];
+  const k = drawnSteps(it.track, it.color, ctx.scaleFor(it.track, it.color))[i];
+  return k >= 0 ? colors[Math.min(k, colors.length - 1)] : ctx.dark ? UNKNOWN.dark : UNKNOWN.light;
+}
+
+/**
+ * One dot per visible track at the cursor time; or, for a point picked in a log without times (whose fix card is
+ * open in place of the cursor's), that point's dot alone.
+ */
+export function buildCursors(items: TrackItem[], offsets: Record<string, number>, axisT: number | null, ctx: MapCtx, pick: { item: TrackItem; i: number } | null = null): FC<Point> {
+  if (pick) {
+    const c = pick.item.track.cols, i = pick.i;
+    return fc([{ type: 'Feature', geometry: { type: 'Point', coordinates: [c.lon[i], c.lat[i]] }, properties: { id: pick.item.id, i, c: dotColor(pick.item, i, ctx), z: 2, h: 0 } }]);
+  }
   if (axisT === null) return fc([]);
   const out: Feature<Point>[] = [];
   for (const it of items) {
     if (!it.vis) continue;
     const c = it.track.cols;
     const tt = axisT - (offsets[it.id] ?? 0);
-    if (tt < c.t[0] - 5000 || tt > c.t[c.n - 1] + 5000) continue;
-    const i = nearestIndex(c.t, tt);
-    const colors = palette(it.fam, it.color, ctx.dark, ctx.single);
-    let col = colors[0];
-    if (it.color !== 'none') {
-      // The step the line is drawn in here (one-fix flickers smoothed), so the dot matches the line and the fix card.
-      const k = drawnSteps(it.track, it.color, ctx.scaleFor(it.track, it.color))[i];
-      col = k >= 0 ? colors[Math.min(k, colors.length - 1)] : ctx.dark ? UNKNOWN.dark : UNKNOWN.light;
-    }
+    if (!withinTimes(it.track, tt, 5000)) continue;
+    const i = fixNearTime(it.track, tt);
     // In a gap (no fix near, as the fix card says), hollow at the nearest fix: h 1.
     const h = hasFixNear(it.track, tt) ? 0 : 1;
-    out.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [c.lon[i], c.lat[i]] }, properties: { id: it.id, i, c: col, z: it.id === ctx.selectedId ? 2 : 1, h } });
+    out.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [c.lon[i], c.lat[i]] }, properties: { id: it.id, i, c: dotColor(it, i, ctx), z: it.id === ctx.selectedId ? 2 : 1, h } });
   }
   return fc(out);
 }

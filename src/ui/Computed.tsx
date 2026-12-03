@@ -1,6 +1,6 @@
 // Marks values the app works out itself (they aren't in the file), with an
 // explanation shown on hover, keyboard focus or tap.
-import { useRef } from 'preact/hooks';
+import { useLayoutEffect, useRef } from 'preact/hooks';
 import { signal } from '@preact/signals';
 import { t } from '../state/store';
 import { IconCalc } from './icons';
@@ -61,16 +61,28 @@ export function Computed({ text }: { text: string }) {
 /** Shows the explanation of the hovered or focused calculator button. */
 export function HintLayer() {
   const h = hint.value;
+  const box = useRef<HTMLDivElement>(null);
+  // Placed once its height is known, before it's seen: above the button (below it near the top of the window), on
+  // the other side where only that one has room for all of it, and never past the window's edges. A long
+  // explanation high on a short window (a phone on its side) ran off the top.
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!h || !el) return;
+    const vh = window.innerHeight, H = el.offsetHeight;
+    const roomAbove = h.y - 16, roomBelow = vh - h.bottom - 16;
+    let above = h.y > 140;
+    if (above && H > roomAbove && H <= roomBelow) above = false;
+    else if (!above && H > roomBelow && H <= roomAbove) above = true;
+    const top = above ? h.y - 8 - H : h.bottom + 8;
+    el.style.top = `${Math.max(8, Math.min(vh - 8 - H, top))}px`;
+    el.style.visibility = 'visible';
+  });
   if (!h) return null;
   const W = 260;
   const vw = typeof window === 'undefined' ? 1440 : window.innerWidth;
   const left = Math.max(8, Math.min(vw - W - 8, h.x - W / 2));
-  const above = h.y > 140;
   return (
-    <div
-      class="hint" role="tooltip"
-      style={{ left: `${left}px`, width: `${W}px`, ...(above ? { bottom: `${(typeof window === 'undefined' ? 900 : window.innerHeight) - h.y + 8}px` } : { top: `${h.bottom + 8}px` }) }}
-    >
+    <div ref={box} class="hint" role="tooltip" style={{ left: `${left}px`, width: `${W}px`, top: '0px', visibility: 'hidden' }}>
       <span class="hint-title">{h.title ?? t('computed.label')}</span>
       {h.text}
     </div>

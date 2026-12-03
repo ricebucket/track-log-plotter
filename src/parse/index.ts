@@ -1,4 +1,4 @@
-import type { Format, LoadedTrack, ParsedTrack, ParseResult } from '../model/types';
+import type { Columns, Format, LoadedTrack, Note, ParsedTrack, ParseResult } from '../model/types';
 import { derive, gapSummary } from '../derive/derive';
 import { parseGpx } from './gpx';
 import { parseNmea } from './nmea';
@@ -29,13 +29,35 @@ export function detectFormat(text: string, file: string): Format | null {
 
 /**
  * A file's text. A file that starts with a UTF-16 byte-order mark (FF FE or
- * FE FF, as Windows tools may save a log) is decoded as UTF-16; every other
- * file as UTF-8.
+ * FE FF, as Windows tools may save a log) is decoded as UTF-16. One that
+ * starts with an XML declaration naming another encoding, as a GPX file may
+ * (<?xml version="1.0" encoding="ISO-8859-1"?>), is decoded as that encoding.
+ * Every other file is decoded as UTF-8, as is one whose declared encoding the
+ * browser doesn't know: NMEA and CSV logs always are.
  */
 export async function readText(file: Blob): Promise<string> {
-  const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+  const head = new Uint8Array(await file.slice(0, 200).arrayBuffer());
   const utf16 = head[0] === 0xff && head[1] === 0xfe ? 'utf-16le' : head[0] === 0xfe && head[1] === 0xff ? 'utf-16be' : null;
-  return utf16 ? new TextDecoder(utf16).decode(await file.arrayBuffer()) : file.text();
+  if (utf16) return new TextDecoder(utf16).decode(await file.arrayBuffer());
+  const label = declaredEncoding(head);
+  if (label) {
+    let decoder: TextDecoder | null = null;
+    try { decoder = new TextDecoder(label); } catch (e) { if (!(e instanceof RangeError)) throw e; }
+    // UTF-8 reads as any other file; so does UTF-16 without its byte-order mark, which a declaration readable as ASCII can't be in.
+    if (decoder && decoder.encoding !== 'utf-8' && !decoder.encoding.startsWith('utf-16')) return decoder.decode(await file.arrayBuffer());
+  }
+  return file.text();
+}
+
+/**
+ * The encoding named by an XML declaration at the start of a file's first
+ * bytes, or null: without one, or after UTF-8's byte-order mark, which says
+ * UTF-8 whatever the declaration says.
+ */
+function declaredEncoding(head: Uint8Array): string | null {
+  if (head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf) return null;
+  const m = /^[ \t\r\n]*<\?xml[ \t\r\n][^>]*?\bencoding[ \t\r\n]*=[ \t\r\n]*(["'])([A-Za-z][\w.-]*)\1/.exec(String.fromCharCode(...head));
+  return m ? m[2] : null;
 }
 
 export function parseText(text: string, file: string, sizeBytes = text.length): ParseResult {
@@ -45,12 +67,12 @@ export function parseText(text: string, file: string, sizeBytes = text.length): 
   const format = detectFormat(src, file);
   if (!format) return { ok: false, file, error: 'unknownFormat' };
   const parsed = format === 'gpx' ? parseGpx(src) : format === 'fusion' ? parseFusion(src) : parseNmea(src);
-  // No fixes: say why when the file gives positions without times (a planned route, say).
-  if (parsed.cols.n === 0) return { ok: false, file, error: parsed.problems.some((p) => p.kind === 'noFixes' && p.timeless) ? 'noTimes' : 'empty' };
+  if (parsed.cols.n === 0) return { ok: false, file, error: 'empty' };
   checkPlaceholders(parsed);
   const derived = derive(parsed);
   if (derived.hdopRelative) parsed.notes.push({ kind: 'hdopRelative' });
-  if (!derived.speedFromFile) parsed.notes.push({ kind: 'speedDerived' });
+  // A log without times has no speed but its file's: none can be worked out without them.
+  if (!derived.speedFromFile && !parsed.timeless) parsed.notes.push(speedNote(parsed.cols));
   const g = gapSummary(parsed.cols, derived.gap);
   if (g.count) parsed.notes.push({ kind: 'gaps', count: g.count, longestS: g.longestS });
   const track: LoadedTrack = { ...parsed, file, sizeBytes, derived };
@@ -58,16 +80,29 @@ export function parseText(text: string, file: string, sizeBytes = text.length): 
 }
 
 /**
+ * Why speed is worked out from positions and times for a track (derive()
+ * does that for one with speed at fewer than half its fixes): its file gives
+ * none, or gives it at only some fixes, in whole percent (at least 1).
+ */
+function speedNote(c: Columns): Note {
+  const sp = c.speed, n = c.n;
+  let withSpeed = 0;
+  for (let i = 0; i < n; i++) if (sp[i] - sp[i] === 0) withSpeed++; // finite, as derive() counts them
+  return withSpeed ? { kind: 'speedPartial', percent: Math.max(1, Math.floor((withSpeed * 100) / n)) } : { kind: 'speedDerived' };
+}
+
+/**
  * Values some loggers write when they have none: an elevation that is 0 at
- * every fix, and fixes that report 0 satellites (often repeating the previous
- * position). The first is dropped; the second is kept, since it says something
- * about the logger, and noted.
+ * every fix (the user's rule: such a log has no heights, however short), and
+ * fixes that report 0 satellites (often repeating the previous position). The
+ * first is dropped, with a note (and a message); the second is kept, since it
+ * says something about the logger, and noted.
  */
 export function checkPlaceholders(p: ParsedTrack) {
   const c = p.cols, n = c.n, ele = c.ele, sats = c.sats, lat = c.lat, lon = c.lon;
   let withEle = 0, nonZero = 0;
   for (let i = 0; i < n; i++) { const e = ele[i]; if (e - e === 0) { withEle++; if (e !== 0) nonZero++; } } // e - e === 0: finite
-  if (withEle > 10 && nonZero === 0) {
+  if (withEle > 0 && nonZero === 0) {
     c.ele.fill(NaN);
     p.fields = p.fields.filter((f) => f !== 'ele');
     p.notes.push({ kind: 'eleZero' });

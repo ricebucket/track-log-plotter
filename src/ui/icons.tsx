@@ -33,7 +33,6 @@ export const IconDoc = ({ size = 15 }: P) => svg(size, [<path key="a" d="M4.5 2.
 /** Two arrows, up and down: swap. */
 export const IconSwap = ({ size = 15 }: P) => svg(size, <path d="M6 15V3.5M6 3.5L3.2 6.3M6 3.5l2.8 2.8M12 3v11.5M12 14.5l-2.8-2.8M12 14.5l2.8-2.8" />, 1.6);
 /** A small line graph. */
-export const IconGraph = ({ size = 15 }: P) => svg(size, [<path key="a" d="M2.5 14.5h13" />, <path key="b" d="M3.5 11.5l3.2-4 2.8 2.2 4.5-6" />], 1.6);
 export const IconCopy = ({ size = 15 }: P) => svg(size, [<rect key="a" x="2.5" y="5.5" width="9" height="9" rx="2" />, <path key="b" d="M6.5 3.5h6a2 2 0 0 1 2 2v6" />]);
 /** A folded map (Google Maps links). */
 export const IconMap = ({ size = 18 }: P) => svg(size, [<path key="a" d="M2.5 4.5l4-1.5 5 1.5 4-1.5v10.5l-4 1.5-5-1.5-4 1.5z" />, <path key="b" d="M6.5 3v10.5M11.5 4.5V15" />], 1.6);
@@ -66,6 +65,10 @@ export const IconCheck = ({ size = 11 }: P) => svg(size, <path d="M4 9.5l3.2 3.2
 export const IconSearch = ({ size = 15 }: P) => svg(size, [<circle key="a" cx="8" cy="8" r="5" />, <path key="b" d="M12 12l3.5 3.5" />], 1.8);
 export const IconTrash = ({ size = 15 }: P) => svg(size, <path d="M3.5 5h11M7.5 5V3.5h3V5M5 5l.7 9.5h6.6L13 5" />, 1.6);
 export const IconCalc = ({ size = 13 }: P) => svg(size, [<rect key="a" x="4" y="2.5" width="10" height="13" rx="2" />, <path key="b" d="M6.5 5.5h5M6.6 9h.1M9 9h.1M11.4 9h.1M6.6 12h.1M9 12h.1M11.4 12h.1" />], 1.6);
+/** An arrow down onto a tray: save as a file. */
+export const IconDownload = ({ size = 15 }: P) => svg(size, <path d="M9 2.8v8.4M5.6 8l3.4 3.4L12.4 8M3 12.6v1.9c0 .6.4 1 1 1h10c.6 0 1-.4 1-1v-1.9" />);
+/** Six dots in two columns: a handle to drag by. */
+export const IconGrip = ({ size = 16 }: P) => svg(size, [6.5, 11.5].flatMap((x) => [4.5, 9, 13.5].map((y) => <circle key={`${x}-${y}`} cx={x} cy={y} r="0.4" />)), 2.6);
 export const IconSelect = ({ size = 16 }: P) => svg(size, [<rect key="a" x="2.4" y="2.4" width="13.2" height="13.2" rx="3.2" />, <path key="b" d="M5.7 9.2l2.3 2.3 4.4-4.8" />]);
 export const IconCombine = ({ size = 16 }: P) => svg(size, <path d="M2.5 4.5c4 0 4.5 4.5 7 4.5h6M2.5 13.5c4 0 4.5-4.5 7-4.5M13 6.5L15.5 9 13 11.5" />);
 export const IconTarget = ({ size = 15 }: P) => svg(size, [<circle key="a" cx="9" cy="9" r="5.2" />, <circle key="b" cx="9" cy="9" r="1.4" />, <path key="c" d="M9 1.5v2.3M9 14.2v2.3M1.5 9h2.3M14.2 9h2.3" />]);

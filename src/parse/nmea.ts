@@ -1,5 +1,5 @@
 import type { FieldKey, FixQuality, Note, ParsedTrack, Problem } from '../model/types';
-import { ColumnBuilder, grown, isPosition, present } from './columns';
+import { ColumnBuilder, grown, present, type FixInput } from './columns';
 import { blankAt, isSpace, lastNonSpace, numAt } from './scan';
 
 const KNOT = 1852 / 3600; // m/s
@@ -19,10 +19,21 @@ interface Epoch {
   lat: number;
   lon: number;
   hasPos: boolean;
+  /**
+   * The text lat and lon were read from: posText[posA, posB), from the
+   * latitude to the longitude's hemisphere (posB is -1 while there's none).
+   */
+  posText: string;
+  posA: number;
+  posB: number;
   /** RMC calls the fix void (status V). */
   rmcVoid: boolean;
-  /** GGA fix quality, or NaN. */
+  /** GGA fix quality (or GNS's, as the GGA quality it comes to), or NaN. */
   ggaQ: number;
+  /** A GGA was read for this time: GNS isn't, then. */
+  gga: boolean;
+  /** The GNS read for this time is the combined fix (talker GN): one system's own GNS doesn't replace it. */
+  gnsGN: boolean;
   /** RMC mode letter as a character code, or -1. */
   mode: number;
   ele: number;
@@ -40,8 +51,9 @@ interface Epoch {
 
 /** Empties `e` for a new time, so one object serves every epoch. */
 function startEpoch(e: Epoch, todKey: string, tod: number, line: number): Epoch {
-  e.tod = tod; e.todKey = todKey; e.date = NO_DATE; e.lat = NaN; e.lon = NaN; e.hasPos = false; e.rmcVoid = false;
-  e.ggaQ = NaN; e.mode = -1; e.ele = NaN; e.geoid = NaN; e.hdop = NaN; e.hdopGsa = NaN; e.vdop = NaN; e.pdop = NaN;
+  e.tod = tod; e.todKey = todKey; e.date = NO_DATE; e.lat = NaN; e.lon = NaN; e.hasPos = false;
+  e.posText = ''; e.posA = 0; e.posB = -1; e.rmcVoid = false;
+  e.ggaQ = NaN; e.gga = false; e.gnsGN = false; e.mode = -1; e.ele = NaN; e.geoid = NaN; e.hdop = NaN; e.hdopGsa = NaN; e.vdop = NaN; e.pdop = NaN;
   e.sats = NaN; e.speed = NaN; e.course = NaN; e.line = line; e.lineEnd = line;
   return e;
 }
@@ -62,6 +74,19 @@ function strayIn(s: string, a: number, b: number): boolean {
   return false;
 }
 
+/** The same, leaving out space of any kind (a tab, say): for the text before a sentence, where space is no stray byte. */
+function strayNotSpace(s: string, a: number, b: number): boolean {
+  for (let k = a; k < b; k++) { const c = s.charCodeAt(k); if ((c < 32 || c > 126) && !isSpace(c)) return true; }
+  return false;
+}
+
+/** Whether a[i, j) and b[k, l) hold the same characters, compared in place. */
+function sameText(a: string, i: number, j: number, b: string, k: number, l: number): boolean {
+  if (j - i !== l - k) return false;
+  while (i < j) if (a.charCodeAt(i++) !== b.charCodeAt(k++)) return false;
+  return true;
+}
+
 /** Value of a hex digit's character code, or -1. */
 function hexDigit(c: number): number {
   if (c >= 48 && c <= 57) return c - 48;
@@ -73,18 +98,20 @@ function hexDigit(c: number): number {
 /** A sentence type (the three letters after the talker) as one number. */
 const code3 = (t: string) => (t.charCodeAt(0) << 16) | (t.charCodeAt(1) << 8) | t.charCodeAt(2);
 const GSA = code3('GSA'), VTG = code3('VTG'), GSV = code3('GSV'), RMC = code3('RMC'), GGA = code3('GGA'), GLL = code3('GLL'), ZDA = code3('ZDA');
+/** GNS: the fix of a receiver using several satellite systems, as GGA is for one. */
+const GNS = code3('GNS');
 /** Fields past this are never read. */
 const MAX_FIELDS = 32;
 
-/** A position that wasn't measured: estimated (dead reckoning), entered by hand or simulated. Not a GPS fix. */
-const UNMEASURED = 3;
-
-/** A GGA fix quality as the app keeps it: -1 no fix, 0 not given, 1 GPS, 2 corrected, or UNMEASURED. */
+/**
+ * A GGA fix quality as the app keeps it: -1 no fix, 0 not given, 1 GPS, 2 corrected, and positions GGA says weren't
+ * measured as such: 3 estimated (6, dead reckoning), 4 entered by hand (7), 5 simulated (8).
+ */
 function ggaQuality(q: number): number {
   if (Number.isNaN(q)) return 0;
   if (q === 0) return -1;
   if (q === 2 || q === 4 || q === 5) return 2;
-  if (q === 6 || q === 7 || q === 8) return UNMEASURED;
+  if (q === 6 || q === 7 || q === 8) return q - 3;
   return 1;
 }
 
@@ -93,8 +120,28 @@ function modeQuality(m: number): number {
   if (m < 0) return 0;
   if (m === 78) return -1; // N
   if (m === 68 || m === 82 || m === 70 || m === 80) return 2; // D R F P
-  if (m === 69 || m === 77 || m === 83) return UNMEASURED; // E M S
+  if (m === 69) return 3; // E: estimated
+  if (m === 77) return 4; // M: entered by hand
+  if (m === 83) return 5; // S: simulated
   return 1;
+}
+
+/**
+ * GNS's mode letters s[a, b), one per satellite system, as the GGA fix quality
+ * they come to: 2 when a system's fix is corrected, else 1 when one is a GPS
+ * fix, else the first unmeasured kind (6 estimated, 7 entered by hand, 8
+ * simulated), and 0 when no system has a fix. NaN when there are none.
+ */
+function gnsQuality(s: string, a: number, b: number): number {
+  if (b <= a) return NaN;
+  let best = -1, unmeasured = 0;
+  for (let k = a; k < b; k++) {
+    const q = modeQuality(s.charCodeAt(k));
+    if (q === 2) return 2;
+    if (q === 1) best = 1;
+    else if (q >= 3 && !unmeasured) unmeasured = q;
+  }
+  return best === 1 ? 1 : unmeasured ? unmeasured + 3 : 0;
 }
 
 /**
@@ -137,10 +184,10 @@ class Epochs {
     this.tod[i] = e.tod; this.date[i] = e.date; this.lat[i] = e.lat; this.lon[i] = e.lon;
     this.ele[i] = e.ele; this.geoid[i] = e.geoid; this.hdop[i] = Number.isFinite(e.hdop) ? e.hdop : e.hdopGsa; this.vdop[i] = e.vdop;
     this.pdop[i] = e.pdop; this.sats[i] = e.sats; this.speed[i] = e.speed; this.course[i] = e.course;
-    // A void epoch, or one without a position, is no fix. A position that wasn't measured is one of unknown quality,
-    // whatever the other sentences say; otherwise GGA's quality counts first, then RMC's mode.
+    // A void epoch, or one without a position, is no fix. A position a sentence says wasn't measured keeps that
+    // label (GGA's first), whatever the other sentences say; otherwise GGA's quality counts first, then RMC's mode.
     const gq = ggaQuality(e.ggaQ), mq = modeQuality(e.mode);
-    this.q[i] = gq === -1 || mq === -1 || e.rmcVoid || !e.hasPos ? -1 : gq === UNMEASURED || mq === UNMEASURED ? 0 : gq > 0 ? gq : mq;
+    this.q[i] = gq === -1 || mq === -1 || e.rmcVoid || !e.hasPos ? -1 : gq >= 3 ? gq : mq >= 3 ? mq : gq > 0 ? gq : mq;
     this.line[i] = e.line; this.lineEnd[i] = e.lineEnd;
   }
 }
@@ -155,11 +202,15 @@ export function parseNmea(text: string): ParsedTrack {
 
   let checksumBad = 0, checksumLine = 0;
   let glued = 0, gluedLine = 0;
+  // Lines with stray bytes (taken out), and lines without a $, which hold no sentence (and are skipped).
   let garbage = 0, garbageLine = 0;
+  let noSentence = 0, noSentenceLine = 0;
   let withSum = 0, withoutSum = 0;
   let sawGsv = false, sawSpeed = false;
-  /** A sentence gave a position but no time it can be placed at (all that a planned route has). */
-  let untimed = false;
+  // Positions given without a time they can be placed at (all a planned route has), in the file's order: the log,
+  // if it has no times at all; else they're left out (counted).
+  const tb = new ColumnBuilder(true);
+  let untimed = 0;
   // Set inside line() below, which TypeScript's narrowing doesn't follow.
   let truncated = null as { line: number; chars: number } | null;
 
@@ -179,8 +230,8 @@ export function parseNmea(text: string): ParsedTrack {
     const v = numAt(s, FS[k], FE[k]);
     return v - v === 0 ? v : NaN;
   };
-  /** A dilution of precision; 0 is a placeholder, so it counts as missing. */
-  const dop = (k: number): number => { const v = num(k); return v > 0 ? v : NaN; };
+  /** A dilution of precision, as the file gives it (0 included). */
+  const dop = num;
   /** "hhmmss.sss" → seconds of day, or NaN. */
   const tod = (k: number): number => {
     if (k >= nf || FE[k] - FS[k] < 6) return NaN;
@@ -226,12 +277,16 @@ export function parseNmea(text: string): ParsedTrack {
   const letter = (k: number, c: number) => k < nf && FE[k] - FS[k] === 1 && s.charCodeAt(FS[k]) === c;
   /** Field k as Number() reads it (NaN when absent, 0 when blank). */
   const plain = (k: number) => (k < nf ? numAt(s, FS[k], FE[k]) : NaN);
-  /** For a sentence without a usable time: whether it gives a position all the same. */
-  const timelessPosition = (type: number): boolean => {
-    if (type === RMC) return !letter(2, 86) && isPosition(coord(3, 4, 2), coord(5, 6, 3)); // not void (V)
-    if (type === GGA) return num(6) !== 0 && isPosition(coord(2, 3, 2), coord(4, 5, 3)); // quality 0: no fix
-    if (type === GLL) return !letter(6, 86) && isPosition(coord(1, 2, 2), coord(3, 4, 3));
-    return false;
+  /** For a sentence without a usable time: the fix it gives all the same, or null (no position, or no fix). */
+  const timelessFix = (type: number, line: number): FixInput | null => {
+    let lat = NaN, lon = NaN, q = 0, ele = NaN, hdop = NaN, sats = NaN, geoid = NaN;
+    if (type === RMC) { if (letter(2, 86)) return null; lat = coord(3, 4, 2); lon = coord(5, 6, 3); q = has(12) ? modeQuality(s.charCodeAt(FS[12])) : 0; }
+    else if (type === GGA) { q = ggaQuality(num(6)); lat = coord(2, 3, 2); lon = coord(4, 5, 3); sats = num(7); hdop = dop(8); ele = num(9); geoid = num(11); }
+    else if (type === GLL) { if (letter(6, 86)) return null; lat = coord(1, 2, 2); lon = coord(3, 4, 3); }
+    else if (type === GNS) { q = ggaQuality(gnsQuality(s, FS[6], has(6) ? FE[6] : FS[6])); lat = coord(2, 3, 2); lon = coord(4, 5, 3); sats = num(7); hdop = dop(8); ele = num(9); geoid = num(10); }
+    else return null;
+    if (q < 0 || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    return { t: NaN, lat, lon, ele, hdop, sats, geoid, fixq: q as FixQuality, line };
   };
 
   // The next $ and * at or after a point. Searches only move forward through
@@ -265,13 +320,15 @@ export function parseNmea(text: string): ParsedTrack {
    * character anyway (the checksum's, and the one trimming space off the end);
    * `clean` says the line has none.
    */
-  const line = (a: number, b: number, lineNo: number, rawLen: number, lastLine: boolean, hadGarbage0: boolean, clean: boolean): boolean => {
+  const line = (a: number, b: number, lineNo: number, rawLen: number, lastLine: boolean, hadStray0: boolean, clean: boolean): boolean => {
     const str = s, fsA = FS, feA = FE;
     const first = nextDollar(a);
-    if (first < 0 || first >= b) { garbage++; if (!garbageLine) garbageLine = lineNo; return true; }
-    // Space before the first $ is an indented line, not garbage. Anything
-    // else there is garbage, a stray byte or not, and changes no sentence.
-    const hadGarbage = hadGarbage0 || (first > a && !blankAt(str, a, first));
+    // No $: the line holds no sentence (it may hold other data, as an AIS message or a note does), and is skipped.
+    if (first < 0 || first >= b) { noSentence++; if (!noSentenceLine) noSentenceLine = lineNo; return true; }
+    // What comes before the first $ changes no sentence. Space there (an
+    // indented line) and printable text (a time a serial capture wrote, say)
+    // go unmentioned; a stray byte there is still told as one.
+    const hadStray = hadStray0 || (first > a && strayNotSpace(str, a, first));
     // Almost every line holds exactly one sentence; glued ones are split at
     // each $, leaving out empty pieces. Each is read before the next, so a
     // glued line is looked through for stray bytes first.
@@ -316,7 +373,8 @@ export function parseNmea(text: string): ParsedTrack {
         if (bad < 0 && !clean) return false;
         withSum++;
         if (x !== hi * 16 + lo) {
-          if (!hadGarbage) { checksumBad++; if (!checksumLine) checksumLine = lineNo; }
+          // On a line with stray bytes, those are what's told.
+          if (!hadStray) { checksumBad++; if (!checksumLine) checksumLine = lineNo; }
           continue;
         }
         bb = star;
@@ -361,7 +419,7 @@ export function parseNmea(text: string): ParsedTrack {
         continue;
       }
       if (type === GSV) { sawGsv = true; continue; }
-      if (type !== RMC && type !== GGA && type !== GLL && type !== ZDA) continue;
+      if (type !== RMC && type !== GGA && type !== GLL && type !== ZDA && type !== GNS) continue;
 
       // A new time starts a new epoch; the time is kept as text only then. The
       // same time written another way ("130500.000" after "130500.00") is the
@@ -369,7 +427,7 @@ export function parseNmea(text: string): ParsedTrack {
       const tk = type === GLL ? 5 : 1;
       if (!cur || !(tk < nf && FE[tk] - FS[tk] === cur.todKey.length && str.startsWith(cur.todKey, FS[tk]))) {
         const t = tod(tk);
-        if (Number.isNaN(t)) { if (!untimed) untimed = timelessPosition(type); continue; }
+        if (Number.isNaN(t)) { const f = timelessFix(type, lineNo); if (f) { tb.push(f); untimed++; } continue; }
         if (!cur || t !== cur.tod) {
           if (cur) epochs.push(cur);
           cur = startEpoch(ep, str.slice(FS[tk], FE[tk]), t, lineNo);
@@ -380,31 +438,55 @@ export function parseNmea(text: string): ParsedTrack {
       if (type === RMC) {
         cur.rmcVoid = letter(2, 86); // V
         const lat = coord(3, 4, 2), lon = coord(5, 6, 3);
-        if (Number.isFinite(lat) && Number.isFinite(lon)) { cur.lat = lat; cur.lon = lon; cur.hasPos = true; }
+        if (Number.isFinite(lat) && Number.isFinite(lon)) { cur.lat = lat; cur.lon = lon; cur.hasPos = true; cur.posText = str; cur.posA = FS[3]; cur.posB = FE[6]; }
         const sog = num(7);
         if (Number.isFinite(sog)) { cur.speed = sog * KNOT; sawSpeed = true; }
         cur.course = num(8);
         cur.date = date(9);
         if (has(12)) cur.mode = str.charCodeAt(FS[12]);
       } else if (type === GGA) {
-        const lat = coord(2, 3, 2), lon = coord(4, 5, 3);
-        if (Number.isFinite(lat) && Number.isFinite(lon)) { cur.lat = lat; cur.lon = lon; cur.hasPos = true; }
+        // The position written exactly as the one this epoch has (RMC's, usually) reads as the same numbers: it
+        // isn't read again. Written any other way (with more digits, say), it is read, and replaces it as before.
+        if (!(cur.posB >= 0 && nf > 5 && sameText(cur.posText, cur.posA, cur.posB, str, FS[2], FE[5]))) {
+          const lat = coord(2, 3, 2), lon = coord(4, 5, 3);
+          if (Number.isFinite(lat) && Number.isFinite(lon)) { cur.lat = lat; cur.lon = lon; cur.hasPos = true; cur.posText = str; cur.posA = FS[2]; cur.posB = FE[5]; }
+        }
+        cur.gga = true;
         cur.ggaQ = num(6);
         cur.sats = num(7);
         cur.hdop = dop(8);
         cur.ele = num(9);
         cur.geoid = num(11);
+      } else if (type === GNS) {
+        // Read as GGA is, where this time has no GGA; its mode letters give the fix type. One without a position
+        // is passed over: after the combined fix (talker GN), a receiver may write one for each system, giving only
+        // that system's satellites. Nor does one system's own fix replace the combined one.
+        const gn = str.charCodeAt(FS[0]) === 71 && str.charCodeAt(FS[0] + 1) === 78; // GN
+        if (cur.gga || (cur.gnsGN && !gn)) continue;
+        if (!(cur.posB >= 0 && nf > 5 && sameText(cur.posText, cur.posA, cur.posB, str, FS[2], FE[5]))) {
+          const lat = coord(2, 3, 2), lon = coord(4, 5, 3);
+          if (!(Number.isFinite(lat) && Number.isFinite(lon))) continue;
+          cur.lat = lat; cur.lon = lon; cur.hasPos = true; cur.posText = str; cur.posA = FS[2]; cur.posB = FE[5];
+        }
+        cur.gnsGN = gn;
+        cur.ggaQ = gnsQuality(str, FS[6], has(6) ? FE[6] : FS[6]);
+        cur.sats = num(7);
+        cur.hdop = dop(8);
+        cur.ele = num(9);
+        cur.geoid = num(10);
       } else if (type === GLL) {
         if (!cur.hasPos) {
           const lat = coord(1, 2, 2), lon = coord(3, 4, 3);
-          if (Number.isFinite(lat) && Number.isFinite(lon) && !letter(6, 86)) { cur.lat = lat; cur.lon = lon; cur.hasPos = true; } // not void (V)
+          if (Number.isFinite(lat) && Number.isFinite(lon) && !letter(6, 86)) { // not void (V)
+            cur.lat = lat; cur.lon = lon; cur.hasPos = true; cur.posText = str; cur.posA = FS[1]; cur.posB = FE[4];
+          }
         }
       } else {
         const d = plain(2), mo = plain(3), y = plain(4);
         if (d >= 1 && mo >= 1 && y > 1900) cur.date = Date.UTC(y, mo - 1, d) / 86400000;
       }
     }
-    if (hadGarbage) { garbage++; if (!garbageLine) garbageLine = lineNo; }
+    if (hadStray) { garbage++; if (!garbageLine) garbageLine = lineNo; }
     return true;
   };
 
@@ -421,8 +503,8 @@ export function parseNmea(text: string): ParsedTrack {
     if (lastLine) lastContent = li;
     if (!blankAt(text, ls, le) && !line(ls, le, li + 1, le - ls, lastLine, false, false)) {
       // A stray byte: the line is read again with its stray bytes taken out
-      // (space before the sentence isn't one, whatever kind), and counts as
-      // garbage.
+      // (space before the sentence isn't one, whatever kind), and counts as a
+      // line with stray bytes.
       let a = ls;
       while (a < le && isSpace(text.charCodeAt(a))) a++;
       const raw = text.slice(a, le), cleaned = raw.replace(STRAY, '');
@@ -455,7 +537,7 @@ export function parseNmea(text: string): ParsedTrack {
       nextTod = T[i];
     }
   }
-  if (first < 0) {
+  if (first < 0 && en > 0) {
     // No dates anywhere: count days from zero, rolling over at midnight, so a
     // log that runs past midnight keeps going forward instead of jumping back.
     let day = 0, prev = en ? T[0] : 0;
@@ -485,20 +567,26 @@ export function parseNmea(text: string): ParsedTrack {
       sats: E.sats[i], speed: E.speed[i], course: E.course[i], fixq: q as FixQuality, line: E.line[i], lineEnd: E.lineEnd[i],
     });
   }
-  const cols = b.build();
+  // No times at all: the positions given without one are the log, in the file's order.
+  const timeless = b.n === 0 && tb.n > 0;
+  const src = timeless ? tb : b;
+  const cols = src.build();
 
   if (truncated) problems.push({ kind: 'truncated', line: truncated.line, chars: truncated.chars, kept: cols.n });
   if (checksumBad) problems.push({ kind: 'checksum', count: checksumBad, line: checksumLine });
   if (glued) problems.push({ kind: 'glued', count: glued, line: gluedLine });
   if (garbage) problems.push({ kind: 'garbage', count: garbage, line: garbageLine });
-  if (b.counts.backwards) problems.push({ kind: 'backwards', count: b.counts.backwards, line: b.counts.backwardsLine });
-  if (b.counts.jumps) problems.push({ kind: 'jump', count: b.counts.jumps, line: b.counts.jumpLine });
-  if (cols.n === 0) problems.push(untimed ? { kind: 'noFixes', timeless: true } : { kind: 'noFixes' });
+  if (noSentence) problems.push({ kind: 'noSentence', count: noSentence, line: noSentenceLine });
+  if (cols.n === 0) problems.push({ kind: 'noFixes' });
 
   if (sawSpeed) notes.push({ kind: 'speedUnit', unit: 'knots', inferred: false });
-  const noPosition = voidCount + b.counts.noPosition;
-  if (noPosition) notes.push({ kind: 'void', count: noPosition });
-  if (b.counts.duplicates) notes.push({ kind: 'duplicates', count: b.counts.duplicates });
+  if (timeless) notes.push({ kind: 'noTimes' });
+  else if (untimed) notes.push({ kind: 'timeless', count: untimed });
+  if (voidCount) notes.push({ kind: 'void', count: voidCount });
+  if (src.counts.badPosition) notes.push({ kind: 'badPosition', count: src.counts.badPosition });
+  if (src.counts.nullIsland) notes.push({ kind: 'nullIsland', count: src.counts.nullIsland });
+  if (src.counts.outOfOrder) notes.push({ kind: 'outOfOrder', count: src.counts.outOfOrder, line: src.counts.outOfOrderLine });
+  if (src.counts.sameTime) notes.push({ kind: 'sameTime', count: src.counts.sameTime });
   if (manyDays) notes.push({ kind: 'midnight' });
   if (sawGsv) notes.push({ kind: 'ignored', fields: ['satsInView'] });
 
@@ -512,6 +600,7 @@ export function parseNmea(text: string): ParsedTrack {
   if (present(cols, 'sats')) fields.push('sats');
   if (cols.fixq.some((q) => q > 0)) fields.push('fix');
   if (present(cols, 'geoid')) fields.push('geoid');
+  if (timeless) fields.shift();
 
-  return { format: 'nmea', creator: null, name: null, cols, flags: [], problems, notes, fields, lines: lastContent + 1 };
+  return { format: 'nmea', creator: null, name: null, cols, flags: [], problems, notes, fields, lines: lastContent + 1, ...(timeless ? { timeless: true as const } : {}) };
 }

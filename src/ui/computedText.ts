@@ -1,11 +1,17 @@
 // Explanations for values the app computes, quoting the same constants the
 // computations use.
-import type { MeasureKey } from '../model/types';
-import { locale, t, units } from '../state/store';
+import type { LoadedTrack, MeasureKey } from '../model/types';
+import { locale, sentences, t, units } from '../state/store';
 import { CLIMB_HYSTERESIS, ELE_SMOOTH_S, GRADE_HALF_WINDOW, MOVING_KMH } from '../derive/derive';
 import { fmtEle, fmtNum, fmtSpeed } from '../format';
 import { RUNNING_KMH } from '../color/scale';
 import { unitOf } from './labels';
+
+/** Why a track's speed is worked out from its positions: its file gives none, or speed at too few of its fixes (its note says how many). */
+function speedDerived(track?: LoadedTrack): string {
+  for (const n of track?.notes ?? []) if (n.kind === 'speedPartial') return t('computed.speedPartial', { n: n.percent });
+  return t('computed.speedDerived');
+}
 
 const eleText = (m: number) => `${fmtEle(m, units.value, locale.value)} ${unitOf('ele')}`;
 
@@ -19,8 +25,8 @@ export const explain = {
   duration: () => t('computed.duration'),
   moving: () => t('computed.moving', { speed: `${fmtSpeed(MOVING_KMH, units.value, locale.value)} ${unitOf('speed')}` }),
   avgSpeed: () => t('computed.avgSpeed'),
-  maxSpeed: (derived: boolean) => t('computed.maxSpeed') + (derived ? ' ' + t('computed.speedDerived') : ''),
-  speedDerived: () => t('computed.speedDerived'),
+  maxSpeed: (derived: boolean, track?: LoadedTrack) => (derived ? sentences(t('computed.maxSpeed'), speedDerived(track)) : t('computed.maxSpeed')),
+  speedDerived: (track?: LoadedTrack) => speedDerived(track),
   grade: () => t('computed.grade', { distance: eleText(GRADE_HALF_WINDOW * 2), s: ELE_SMOOTH_S * 2 }),
   climb: () => t('computed.climb', { s: ELE_SMOOTH_S * 2, height: eleText(CLIMB_HYSTERESIS) }),
   eleRange: () => t('computed.eleRange'),

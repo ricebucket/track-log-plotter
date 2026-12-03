@@ -1,6 +1,7 @@
 import * as S from '../state/store';
 import { t } from '../state/store';
-import { NARROW, useMedia } from './hooks';
+import { useRef } from 'preact/hooks';
+import { focusWhenShown, NARROW, useFocusWhenShown, useMedia } from './hooks';
 import { IconChevronDown, IconPanelHide } from './icons';
 
 /**
@@ -9,10 +10,13 @@ import { IconChevronDown, IconPanelHide } from './icons';
  */
 export function PanelHide({ onDark = false }: { onDark?: boolean }) {
   const sheet = useMedia(NARROW);
+  // Show took the focus away with it: it comes here, to the button that takes its place (see PanelButton).
+  const btn = useRef<HTMLButtonElement>(null);
+  useFocusWhenShown('panel-hide', btn);
   return (
     <button
-      type="button" class={`icon-btn ${onDark ? 'on-dark' : 'outline'}`} aria-expanded="true" aria-label={t('panel.hide')} title={t('panel.hide')}
-      onClick={() => { S.panelMin.value = true; S.picker.value = null; }}
+      type="button" ref={btn} class={`icon-btn ${onDark ? 'on-dark' : 'outline'}`} aria-expanded="true" aria-label={t('panel.hide')} title={t('panel.hide')}
+      onClick={() => { focusWhenShown('panel-show'); S.panelMin.value = true; S.picker.value = null; }}
     >
       {sheet ? <IconChevronDown size={18} /> : <IconPanelHide />}
     </button>

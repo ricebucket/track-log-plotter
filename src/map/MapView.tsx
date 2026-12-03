@@ -11,6 +11,7 @@ import { boundsIn, boundsOf, buildCursors, buildFixPoints, buildFlags, buildGaps
 import { CASING, GAP, LEFT_OUT } from '../color/palettes';
 import { traceShape, type BadgeShape } from '../color/shapes';
 import { mapApi, mapFailed, tipXY } from './bridge';
+import { nearestFix as fixNearTime, withinTimes } from '../state/timeview';
 import { NARROW } from '../ui/hooks';
 
 export { mapApi, mapFailed, tipXY };
@@ -100,10 +101,15 @@ function addOwnLayers(map: MlMap) {
     id: 'tlp-log-line', type: 'line', source: 'tlp-logs', layout: round,
     paint: { 'line-color': ['case', out, LEFT_OUT, ['get', 'c']] as never, 'line-opacity': ['case', out, 0.85, 0.3] as never, 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.1, 14, 1.6, 17, 2.4, 20, 3.2] },
   });
-  map.addLayer({
-    id: 'tlp-arrows', type: 'symbol', source: 'tlp-paths', minzoom: 14,
-    layout: { 'symbol-placement': 'line', 'symbol-spacing': 90, 'icon-image': 'tlp-arrow', 'icon-size': ['interpolate', ['linear'], ['zoom'], 14, 0.85, 18, 1.2], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': false, 'icon-padding': 1, visibility: S.showArrows.value ? 'visible' : 'none' },
-  });
+  // The heading arrows: along each gap-free stretch of a track, and along the dotted line across each gap too while the
+  // gaps show (their source is empty otherwise). MapLibre places the topmost layer's symbols first: where an arrow on a
+  // track and one on a gap's line would overlap, the track's is drawn.
+  const arrows = {
+    'symbol-placement': 'line', 'symbol-spacing': 90, 'icon-image': 'tlp-arrow', 'icon-size': ['interpolate', ['linear'], ['zoom'], 14, 0.85, 18, 1.2],
+    'icon-rotation-alignment': 'map', 'icon-allow-overlap': false, 'icon-padding': 1, visibility: S.showArrows.value ? 'visible' : 'none',
+  };
+  map.addLayer({ id: 'tlp-gap-arrows', type: 'symbol', source: 'tlp-gaps', minzoom: 14, layout: arrows as never });
+  map.addLayer({ id: 'tlp-arrows', type: 'symbol', source: 'tlp-paths', minzoom: 14, layout: arrows as never });
   map.addLayer({ id: 'tlp-fix-ring', type: 'circle', source: 'tlp-fixes', minzoom: FIX_GLYPH_ZOOM, paint: { 'circle-radius': 8, 'circle-color': '#ffffff', 'circle-stroke-color': ['get', 'r'], 'circle-stroke-width': 2.2 } });
   map.addLayer({ id: 'tlp-fix-text', type: 'symbol', source: 'tlp-fixes', minzoom: FIX_GLYPH_ZOOM, layout: { 'text-field': ['get', 's'], 'text-font': TEXT_FONT, 'text-size': 9, 'text-allow-overlap': true, 'text-ignore-placement': true }, paint: { 'text-color': '#101820' } });
   map.addLayer({ id: 'tlp-flag', type: 'circle', source: 'tlp-flags', paint: { 'circle-radius': 10, 'circle-color': ['get', 'c'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } });
@@ -153,6 +159,7 @@ function start(ml: MapLibre, container: HTMLDivElement): () => void {
       zoom: 12,
       attributionControl: false,
       maxPitch: 0,
+      locale: { 'Map.Title': S.t('map.label') },
       localIdeographFontFamily: "'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Noto Sans SC', sans-serif",
     });
   } catch {
@@ -260,15 +267,21 @@ function start(ml: MapLibre, container: HTMLDivElement): () => void {
   // A phone has no fix card (see App): where it would go isn't worked out at every move of the map either.
   const narrow = typeof matchMedia === 'function' ? matchMedia(NARROW) : null;
   const placeTip = () => {
+    // A point picked in a log without times: the card goes by the point.
+    const pick = S.pickedFix.value;
+    if (pick && !narrow?.matches) {
+      const p = map.project([pick.item.track.cols.lon[pick.i], pick.item.track.cols.lat[pick.i]]);
+      tipXY.value = { x: p.x, y: p.y };
+      return;
+    }
     const sel = S.cursorItem.value;
     const t = S.cursorT.value;
     if (narrow?.matches || !sel || !sel.vis || t === null) { tipXY.value = null; return; }
     const cols = sel.track.cols;
     const tt = S.trackTime(sel.id, t);
-    if (tt < cols.t[0] - 5000 || tt > cols.t[cols.n - 1] + 5000) { tipXY.value = null; return; }
-    let lo = 0, hi = cols.n - 1;
-    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (cols.t[m] <= tt) lo = m; else hi = m; }
-    const i = tt - cols.t[lo] <= cols.t[hi] - tt ? lo : hi;
+    if (!withinTimes(sel.track, tt, 5000)) { tipXY.value = null; return; }
+    // Nearest in time, wherever it sits in the file (fixes earlier than the one before them are kept in place).
+    const i = fixNearTime(sel.track, tt);
     const p = map.project([cols.lon[i], cols.lat[i]]);
     tipXY.value = { x: p.x, y: p.y };
   };
@@ -318,9 +331,9 @@ function start(ml: MapLibre, container: HTMLDivElement): () => void {
     }
     if (!styleUp && !map.isStyleLoaded()) fallBack();
   });
-  // How many track lines are drawn, for the browser tests only. Counting
-  // queries every drawn feature, so it runs only after the data, view or
-  // selection changed.
+  // How many track lines, heading arrows and so on are drawn, for the browser tests only.
+  // Counting queries every drawn feature, so it runs only after the data, view, selection
+  // or arrows changed.
   map.on('idle', () => {
     if (!counting || !ready.peek() || !countStale) return;
     countStale = false;
@@ -330,6 +343,8 @@ function start(ml: MapLibre, container: HTMLDivElement): () => void {
       const logLines = map.queryRenderedFeatures({ layers: ['tlp-log-line'] });
       container.dataset.logLines = String(logLines.length);
       container.dataset.logOut = String(logLines.filter((f) => f.properties?.out === 1).length);
+      container.dataset.arrows = String(map.queryRenderedFeatures({ layers: ['tlp-arrows'] }).length);
+      container.dataset.gapArrows = String(map.queryRenderedFeatures({ layers: ['tlp-gap-arrows'] }).length);
       const marks = map.queryRenderedFeatures({ layers: ['tlp-mark'] });
       container.dataset.marks = String(marks.length);
       const at = marks[0] ? map.project((marks[0].geometry as unknown as { coordinates: [number, number] }).coordinates) : null;
@@ -347,7 +362,8 @@ function start(ml: MapLibre, container: HTMLDivElement): () => void {
     nearestFix(it.track.cols, ll.lat, ll.lng, prev, 12 * metersPerPixel(ll.lat, map.getZoom()));
   const itemAt = (id: unknown) => (typeof id === 'string' ? S.items.peek().find((x) => x.id === id) : undefined);
 
-  // Clicking a track line selects it and moves the cursor to the nearest fix.
+  // Clicking a track line selects it and moves the cursor to the nearest fix; in a log without times, which has no
+  // moment for the cursor, it opens the fix card at the nearest point instead (on a desktop: a phone has no card).
   // Clicking anywhere else removes the cursor, which closes the fix card.
   map.on('click', (e) => {
     if (!ready.peek()) return;
@@ -363,11 +379,12 @@ function start(ml: MapLibre, container: HTMLDivElement): () => void {
     const it = itemAt(hit[0]?.properties?.id);
     if (!it) { S.clearCursor(); return; }
     S.select(it.id);
-    S.seek(it.id, it.track.cols.t[fixNear(it, e.lngLat, -1)]);
+    if (!it.track.timeless) S.seek(it.id, it.track.cols.t[fixNear(it, e.lngLat, -1)]);
+    else if (!narrow?.matches) S.pickPoint(it.id, fixNear(it, e.lngLat, -1));
   });
 
-  // Pressing on a track and dragging moves the cursor along it, like the
-  // timeline does, and the fix card follows. The map doesn't pan meanwhile.
+  // Pressing on a track and dragging moves the cursor along it, like the timeline does, and the fix card follows;
+  // along a log without times, the card's point. The map doesn't pan meanwhile.
   let scrubId: string | null = null;
   let scrubPrev = -1;
   let scrubAt: { lat: number; lng: number } | null = null;
@@ -380,12 +397,14 @@ function start(ml: MapLibre, container: HTMLDivElement): () => void {
       const it = itemAt(scrubId);
       if (!it || !scrubAt) return;
       scrubPrev = fixNear(it, scrubAt, scrubPrev);
-      S.seek(it.id, it.track.cols.t[scrubPrev]);
+      if (it.track.timeless) S.pickPoint(it.id, scrubPrev);
+      else S.seek(it.id, it.track.cols.t[scrubPrev]);
     });
   };
   const startScrub = (e: MapLayerMouseEvent | MapLayerTouchEvent) => {
     const it = ready.peek() ? itemAt(e.features?.[0]?.properties?.id) : undefined;
-    if (!it) return;
+    // A phone has no fix card to move along a log without times: the map pans as usual.
+    if (!it || (it.track.timeless && narrow?.matches)) return;
     e.preventDefault(); // keeps the map from panning
     scrubId = it.id;
     scrubPrev = -1;
@@ -432,46 +451,49 @@ function start(ml: MapLibre, container: HTMLDivElement): () => void {
     map.setStyle(style, { diff: false });
   }));
 
+  // The tracks go to each source from the bottom row up, so the top row of the list is drawn on top.
   // Each source has its own effect, reading only what it depends on, so a
   // change to one input never rebuilds data for the others.
   disposers.push(effect(() => {
     if (!ready.value) return;
-    const vis = S.visible.value, single = S.single.value, dark = S.dark.value;
+    const vis = S.drawOrder.value, single = S.single.value, dark = S.dark.value;
     const scaleKey = vis.map((x) => [x.color, x.halo].map((k) => (k === 'none' || k === 'off' ? k : `${k}=${S.scaleFor(x.track, k).edges.join(',')}`)).join('/')).join('|');
     send('tlp-runs', `${visKey(vis)}#${scaleKey}#${single}#${dark}`, () => buildRuns(vis, { dark, single, selectedId: null, scaleFor: S.scaleFor }));
   }));
   disposers.push(effect(() => {
     if (!ready.value) return;
-    const vis = S.visible.value;
+    const vis = S.drawOrder.value;
     send('tlp-paths', visKey(vis), () => buildPaths(vis));
     send('tlp-flags', visKey(vis), () => buildFlags(vis));
   }));
   disposers.push(effect(() => {
     if (!ready.value) return;
-    const vis = S.visible.value;
+    const vis = S.drawOrder.value;
     const marks = buildMarks(vis, zoomStep.value || map.getZoom());
     for (const f of marks.features) markIcon(String(f.properties.icon));
     send('tlp-marks', `${visKey(vis)}#${marks.features.map((f) => f.properties.id).join(',')}`, () => marks);
   }));
   disposers.push(effect(() => {
     if (!ready.value) return;
-    const vis = S.visible.value, on = S.showGaps.value;
+    const vis = S.drawOrder.value, on = S.showGaps.value;
     send('tlp-gaps', `${visKey(vis)}#${on}`, () => (on ? buildGaps(vis) : EMPTY));
   }));
   disposers.push(effect(() => {
     if (!ready.value) return;
-    const vis = S.visible.value;
+    const vis = S.drawOrder.value;
     send('tlp-logs', `${visKey(vis)}#${vis.map((x) => x.logs?.map(Number).join('') ?? '').join('|')}`, () => buildLogLines(vis));
   }));
   disposers.push(effect(() => {
     if (!ready.value) return;
     // Up to 100,000s of points: only send them when zoomed in enough to draw them.
-    const vis = S.visible.value, on = S.showFixes.value && zoomedIn.value;
+    const vis = S.drawOrder.value, on = S.showFixes.value && zoomedIn.value;
     send('tlp-fixes', on ? visKey(vis) : 'off', () => (on ? buildFixPoints(vis) : EMPTY));
   }));
   disposers.push(effect(() => {
     if (!ready.value) return;
-    map.setLayoutProperty('tlp-arrows', 'visibility', S.showArrows.value ? 'visible' : 'none');
+    const shown = S.showArrows.value ? 'visible' : 'none';
+    for (const id of ['tlp-arrows', 'tlp-gap-arrows']) map.setLayoutProperty(id, 'visibility', shown);
+    countStale = true;
   }));
   disposers.push(effect(() => {
     if (!ready.value) return;
@@ -480,19 +502,22 @@ function start(ml: MapLibre, container: HTMLDivElement): () => void {
   }));
   disposers.push(effect(() => {
     if (!ready.value) return;
-    const vis = S.visible.value, offsets = S.offsets.value, at = S.cursorT.value;
+    const vis = S.drawOrder.value, offsets = S.offsets.value, at = S.cursorT.value, pick = S.pickedFix.value;
     const ctx = { dark: S.dark.value, single: S.single.value, selectedId: S.selected.value?.id ?? null, scaleFor: S.scaleFor };
-    setData(map, 'tlp-cursors', buildCursors(vis, offsets, at, ctx));
+    setData(map, 'tlp-cursors', buildCursors(vis, offsets, at, ctx, pick));
     // The logs' dots follow the cursor only while a combined track shows a log; otherwise they're cleared once.
     if (showsLogs(vis)) { delete sent['tlp-log-cursors']; setData(map, 'tlp-log-cursors', buildLogCursors(vis, offsets, at)); }
     else send('tlp-log-cursors', 'none', () => EMPTY);
     placeTip();
   }));
+  // MapLibre names its canvas for screen readers once, in the language at the start: the name follows the app's.
+  disposers.push(effect(() => { map.getCanvas().setAttribute('aria-label', S.t('map.label')); }));
   disposers.push(effect(() => {
     const v = S.dim.value;
     if (ready.value && map.getLayer('tlp-fade')) map.setPaintProperty('tlp-fade', 'background-opacity', v);
   }));
-  let lastFit = S.fitRequest.peek();
+  // From 0: a file read before MapLibre had loaded asked for a fit before this map existed, and still gets it.
+  let lastFit = 0;
   disposers.push(effect(() => {
     const f = S.fitRequest.value;
     if (f === lastFit) return;

@@ -3,6 +3,7 @@
 import type { LoadedTrack, MeasureKey } from '../model/types';
 import { stepOf, valueAt, type Scale } from '../color/scale';
 import { nearestIndex } from '../state/logic';
+import { timeView } from '../state/timeview';
 import { drawnSteps } from '../map/geojson';
 import { Use, type ComboTrack } from '../combine/combine';
 
@@ -49,7 +50,8 @@ export function centerView(view: [number, number], full: [number, number], t: nu
 export function snapTime(t: number, tracks: { id: string; track: LoadedTrack }[], offsets: Record<string, number>): number {
   let best = t, bd = Infinity;
   for (const it of tracks) {
-    const c = it.track.cols;
+    if (it.track.timeless) continue;
+    const c = timeView(it.track).cols;
     if (!c.n) continue;
     const off = offsets[it.id] ?? 0;
     const v = c.t[nearestIndex(c.t, t - off)] + off;
@@ -73,7 +75,8 @@ function firstAt(times: ArrayLike<number>, t: number): number {
 export function stepFix(t: number, dir: 1 | -1, tracks: { id: string; track: LoadedTrack }[], offsets: Record<string, number>): number | null {
   let best: number | null = null;
   for (const it of tracks) {
-    const c = it.track.cols;
+    if (it.track.timeless) continue;
+    const c = timeView(it.track).cols;
     if (!c.n) continue;
     const off = offsets[it.id] ?? 0;
     if (dir > 0) {
@@ -105,7 +108,8 @@ export function snapInto(t: number, tracks: { id: string; track: LoadedTrack }[]
   const at = Math.min(b, Math.max(a, t));
   let best = at, bd = Infinity;
   for (const it of tracks) {
-    const c = it.track.cols;
+    if (it.track.timeless) continue;
+    const c = timeView(it.track).cols;
     const off = offsets[it.id] ?? 0;
     const lo = firstAt(c.t, a - off), hi = firstAfter(c.t, b - off) - 1; // the fixes inside, first to last
     if (lo > hi) continue;
@@ -123,7 +127,8 @@ export function snapInto(t: number, tracks: { id: string; track: LoadedTrack }[]
 export function skipGap(t: number, tracks: { id: string; track: LoadedTrack }[], offsets: Record<string, number>, t0: number, t1: number): number {
   let next = Infinity, any = false;
   for (const it of tracks) {
-    const c = it.track.cols;
+    if (it.track.timeless) continue;
+    const c = timeView(it.track).cols;
     if (!c.n) continue;
     any = true;
     const off = offsets[it.id] ?? 0;
@@ -197,13 +202,13 @@ export interface Column {
  * The values a lane's graph spans, bottom to top, from the lowest and highest
  * values in view. Most graphs stand on zero. Acceleration hovers around 1 g,
  * so it spans just the readings (at least 0.1 g). Elevation is often far above
- * sea level, so it spans just the values in view too: at least 10 m, so GPS
- * noise on flat ground stays small, with a little room below the lowest point.
+ * sea level, and a heart rate far above zero, so they span just the values in view too: at least 10 (m, or beats
+ * a minute), so GPS noise on flat ground stays small, with a little room below the lowest point.
  */
 export function graphRange(key: MeasureKey, lo: number, hi: number): [number, number] {
   if (!(hi >= lo)) return [0, 1];
   if (key === 'accel') return [Math.min(lo, hi - 0.1), hi];
-  if (key === 'ele') {
+  if (key === 'ele' || key === 'hr') {
     const span = Math.max(hi - lo, 10);
     const low = (lo + hi) / 2 - span / 2;
     return [low - span * 0.1, low + span];
@@ -215,7 +220,9 @@ export function graphRange(key: MeasureKey, lo: number, hi: number): [number, nu
  * Summarises a track into one entry per pixel column of a lane. `offset` moves
  * the track's times onto the axis [t0, t1].
  */
-export function columns(tr: LoadedTrack, key: MeasureKey | null, scale: Scale | null, t0: number, t1: number, width: number, offset: number): (Column | null)[] {
+export function columns(track: LoadedTrack, key: MeasureKey | null, scale: Scale | null, t0: number, t1: number, width: number, offset: number): (Column | null)[] {
+  // Every value by its time: a log with fixes earlier than the one before them is drawn from its fixes in time order.
+  const tr = timeView(track);
   const W = Math.max(1, Math.round(width));
   const out: (Column | null)[] = Array.from({ length: W }, () => null);
   const span = Math.max(1, t1 - t0);

@@ -228,3 +228,17 @@ function select(a: Float64Array, from: number, to: number, k: number) {
     if (k <= j) hi = j; else if (k >= i) lo = i; else return;
   }
 }
+
+/** Index of the fix nearest to time t (binary search). */
+export function nearestIndex(times: Float64Array, t: number): number {
+  const n = times.length;
+  if (n === 0) return -1;
+  let lo = 0, hi = n - 1;
+  if (t <= times[0]) return 0;
+  if (t >= times[hi]) return hi;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (times[mid] <= t) lo = mid; else hi = mid;
+  }
+  return t - times[lo] <= times[hi] - t ? lo : hi;
+}

@@ -7,10 +7,11 @@ import { fixAt } from '../state/inspect';
 import { CASING, GAP } from '../color/palettes';
 import { hint, hintHandlers, useHintId } from './Computed';
 import { TrackRow } from './TrackRow';
+import { ReorderNote } from './Reorder';
 import { Details } from './Details';
 import { IconCheck, IconChevronDown, IconCombine, IconExternal, IconEye, IconEyeOff, IconLayers, IconMap, IconPanelShow, IconPegman, IconPlus, IconSelect, IconSheetShow, IconTrash } from './icons';
 import { PanelHide, PanelHideOnPhone } from './PanelHide';
-import { focusAfterRender, NARROW, openButton, rowButton, useDismiss, useFocusAfterRender, useMedia } from './hooks';
+import { focusAfterRender, focusWhenShown, NARROW, openButton, rowButton, useDismiss, useFocusAfterRender, useFocusWhenShown, useMedia } from './hooks';
 
 export function openFilePicker() {
   document.getElementById('tlp-file-input')?.click();
@@ -169,7 +170,8 @@ function TracksPage() {
             </>
           ) : (
             <>
-              <span class="muted small">{t('tracks.shown', { shown, max: SHOW_LIMIT, n: all.length })}</span>
+              {/* Two parts that each stay on one line: a narrow row wraps between them, not inside one. */}
+              <span class="muted small tracks-count"><span>{t('tracks.shownPart', { shown, max: SHOW_LIMIT })}</span> · <span>{t('tracks.loadedPart', { n: all.length })}</span></span>
               <span class="grow" />
               <button
                 type="button" class="icon-btn outline" aria-label={shown ? t('tracks.hideAll') : t('tracks.showAll')} title={shown ? t('tracks.hideAll') : t('tracks.showAll')}
@@ -192,6 +194,7 @@ function TracksPage() {
           {all.map((it) => <li key={it.id}><TrackRow item={it} /></li>)}
         </ul>
         {selecting && <SelectBar />}
+        {selecting && <ReorderNote />}
       </section>
       {!selecting && <OnMap />}
       {!selecting && <GoogleLinks />}
@@ -200,10 +203,11 @@ function TracksPage() {
 }
 
 /** Why Combine can't be pressed, for each reason the instant checks give. */
-const WHY: Record<'few' | 'many' | 'combined' | 'noOverlap', () => string> = {
+const WHY: Record<'few' | 'many' | 'combined' | 'timeless' | 'noOverlap', () => string> = {
   few: () => t('combine.why.few'),
   many: () => t('combine.why.many'),
   combined: () => t('combine.why.combined'),
+  timeless: () => t('combine.why.timeless'),
   noOverlap: () => t('combine.why.noOverlap'),
 };
 
@@ -284,8 +288,14 @@ export function Panel() {
 /** The minimized panel: just a button that brings it back. */
 export function PanelButton() {
   const sheet = useMedia(NARROW);
+  // Minimize took the focus away with it: it comes to this button, which takes its place.
+  const btn = useRef<HTMLButtonElement>(null);
+  useFocusWhenShown('panel-show', btn);
   return (
-    <button type="button" class="pane-pill panel-pill" aria-expanded="false" aria-label={t('panel.show')} title={t('panel.show')} onClick={() => { S.panelMin.value = false; }}>
+    <button
+      type="button" ref={btn} class="pane-pill panel-pill" aria-expanded="false" aria-label={t('panel.show')} title={t('panel.show')}
+      onClick={() => { focusWhenShown('panel-hide'); S.panelMin.value = false; }}
+    >
       {sheet ? <IconSheetShow /> : <IconPanelShow />}
     </button>
   );

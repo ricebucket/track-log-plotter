@@ -71,6 +71,18 @@ describe('the focus after an action', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: /Open tracks/ }));
   });
 
+  it('goes to the button that takes the place of Minimize or Show, for the panel and the timeline', () => {
+    // The button pressed goes, and the keyboard went back to the start of the page.
+    S.addLoaded([load('central-park-loop.nmea')]);
+    render(<App Map={NoMap} />);
+    for (const pane of ['panel', 'timeline']) {
+      press(screen.getByRole('button', { name: `Minimize the ${pane}` }));
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: `Show the ${pane}` }));
+      press(screen.getByRole('button', { name: `Show the ${pane}` }));
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: `Minimize the ${pane}` }));
+    }
+  });
+
   it('goes to the Select button after "Remove 2?" removes the ticked tracks, and to Open tracks when none is left', () => {
     S.addLoaded([load('central-park-loop.nmea'), load('roosevelt-island-run.gpx'), load('lower-manhattan-walk.gpx')]);
     render(<App Map={NoMap} />);

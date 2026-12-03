@@ -115,4 +115,18 @@ describe('hover text', () => {
     fireEvent.keyDown(document, { key: 'Tab' });
     expect(bubble()).toBeNull();
   });
+
+  it('shows none while a button is held: a drag passes over things it is not pointing at', () => {
+    const { container } = render(<div><TipLayer /><button type="button" title="Move track A" aria-label="Move track A">x</button></div>);
+    const grip = container.querySelector('button')!;
+    fireEvent.pointerDown(grip, { pointerType: 'mouse', buttons: 1 });
+    fireEvent.pointerOver(grip, { pointerType: 'mouse', buttons: 1 });
+    act(() => { vi.advanceTimersByTime(TIP_DELAY_MS + 10); });
+    expect(bubble()).toBeNull();
+    // Let go and pointed at again: it shows.
+    fireEvent.pointerOver(container.firstElementChild!, { pointerType: 'mouse' });
+    hover(grip);
+    act(() => { vi.advanceTimersByTime(TIP_DELAY_MS + 10); });
+    expect(bubble()).toBe('Move track A');
+  });
 });

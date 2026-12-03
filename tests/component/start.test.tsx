@@ -89,7 +89,7 @@ describe('the sample ride', () => {
     expect(screen.getByText('Or drop files anywhere on this page')).toBeTruthy();
   });
 
-  it('fills a bar as the sample logs come in: to 90% with their bytes, then reading them takes it the rest of the way', async () => {
+  it('fills a bar as the sample logs come in: to 90% with their bytes, where it stands while they are read, then goes', async () => {
     const logs = trickle();
     const seen: (number | null)[] = [];
     const stop = effect(() => { seen.push(S.sampleProgress.value); });
@@ -121,6 +121,35 @@ describe('the sample ride', () => {
   it("knows each sample log's size, so the bar fills all the way: a server may send them compressed, and give that size", () => {
     expect(S.SAMPLES.map((x) => x.name).sort()).toEqual(readdirSync(SAMPLE_DIR).sort());
     for (const { name, bytes } of S.SAMPLES) expect(bytes, name).toBe(statSync(join(SAMPLE_DIR, name)).size);
+  });
+
+  it("leaves the samples out once files of the user's own are opened while the samples are still coming", async () => {
+    // A file dropped while the samples came in: when they landed, they took the selection and the map, and cleared the
+    // file's notices.
+    const logs = trickle();
+    render(<App Map={NoMap} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Try the samples' }));
+    await act(async () => { await vi.waitFor(() => expect(logs.size).toBe(2)); });
+    await act(() => S.openFiles([new File([fixture('lower-manhattan-walk.gpx')], 'lower-manhattan-walk.gpx'), new File(['just some notes'], 'notes.txt')]));
+    expect(S.items.value.map((x) => x.track.file)).toEqual(['lower-manhattan-walk.gpx']);
+    const fits = S.fitRequest.value, errors = S.loadErrors.value;
+    expect(errors.map((e) => e.file)).toEqual(['notes.txt']);
+    await act(async () => {
+      for (const l of logs.values()) l.rest();
+      await vi.waitFor(() => expect(S.sampleProgress.value).toBeNull());
+    });
+    expect(S.items.value.map((x) => x.track.file)).toEqual(['lower-manhattan-walk.gpx']);
+    expect(S.selected.value?.track.file).toBe('lower-manhattan-walk.gpx');
+    expect(S.fitRequest.value).toBe(fits);
+    expect(S.loadErrors.value).toEqual(errors);
+  });
+
+  it('keeps the notices of files opened while others are still being read, and replaces those of a load before', async () => {
+    serve();
+    await Promise.all([S.openFiles([new File(['one'], 'one.txt')]), S.openFiles([new File(['two'], 'two.txt')])]);
+    expect(S.loadErrors.value.map((e) => e.file).sort()).toEqual(['one.txt', 'two.txt']);
+    await S.openFiles([new File(['three'], 'three.txt')]);
+    expect(S.loadErrors.value.map((e) => e.file)).toEqual(['three.txt']);
   });
 
   it('holds the buttons from the first click, so a second click opens nothing twice', async () => {

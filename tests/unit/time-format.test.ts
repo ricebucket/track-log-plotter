@@ -48,12 +48,20 @@ describe('time zones', () => {
     // Chromium (and Node) list these zones under the place's old name: Asia/Calcutta, Europe/Kiev…
     const renamed = [
       ['Calcutta', 'Kolkata'], ['Kiev', 'Kyiv'], ['Saigon', 'Ho Chi Minh'], ['Katmandu', 'Kathmandu'], ['Rangoon', 'Yangon'],
-      ['Godthab', 'Nuuk'], ['Faeroe', 'Faroe'], ['Truk', 'Chuuk'], ['Ponape', 'Pohnpei'], ['Enderbury', 'Kanton'],
+      ['Godthab', 'Nuuk'], ['Faeroe', 'Faroe'], ['Truk', 'Chuuk'], ['Ponape', 'Pohnpei'], ['Enderbury', 'Kanton'], ['Asmera', 'Asmara'],
     ];
     for (const [old, now] of renamed) for (const q of [old, now]) expect(searchZones(q, t).map((z) => z.city), q).toEqual([now]);
     const listed = allZones().find((z) => z === 'Asia/Calcutta' || z === 'Asia/Kolkata');
     expect(searchZones('kolkata', t).map((z) => [z.id, z.name])).toEqual([[listed, 'Asia/Kolkata']]);
     expect([zoneCity('Asia/Calcutta'), zoneCity('Asia/Kolkata'), zoneCity('Europe/Kiev')]).toEqual(['Kolkata', 'Kolkata', 'Kyiv']);
+  });
+
+  it('finds a zone by its id as it is written, underscores and all', () => {
+    for (const q of ['America/New_York', 'new_york', 'NEW_YORK', 'New York', ' new  _york ']) expect(searchZones(q, t).map((z) => z.id), q).toEqual(['America/New_York']);
+    expect(searchZones('Los_Angeles', t).map((z) => z.id)).toEqual(['America/Los_Angeles']);
+    expect(searchZones('north_dakota/new_salem', t).map((z) => z.id)).toEqual(['America/North_Dakota/New_Salem']);
+    // By the id it has now, too, where the browser lists the old one.
+    expect(searchZones('Asia/Ho_Chi_Minh', t).map((z) => z.city)).toEqual(['Ho Chi Minh']);
   });
 });
 

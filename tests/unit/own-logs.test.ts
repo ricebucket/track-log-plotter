@@ -50,16 +50,18 @@ describe('your own logs', () => {
       const c = tr.cols;
       expect(c.n, 'fixes').toBeGreaterThan(1);
 
-      // Positions on Earth and times in order; the counts say how many are wrong.
-      let offEarth = 0, nullIsland = 0, outOfOrder = 0;
+      // Positions on Earth. Fixes earlier than the one before them, or at the same time, are kept in the file's order
+      // (the user's rule), and the reader's notes count them: the counts here must agree.
+      let offEarth = 0, earlier = 0, same = 0;
       for (let i = 0; i < c.n; i++) {
         if (!(Math.abs(c.lat[i]) <= 90 && Math.abs(c.lon[i]) <= 180)) offEarth++;
-        if (c.lat[i] === 0 && c.lon[i] === 0) nullIsland++;
-        if (i > 0 && !(c.t[i] > c.t[i - 1])) outOfOrder++;
+        if (i > 0 && c.t[i] < c.t[i - 1]) earlier++;
+        if (i > 0 && c.t[i] === c.t[i - 1]) same++;
       }
+      const noted = (kind: string) => { const n = tr.notes.find((x) => x.kind === kind); return n && 'count' in n ? n.count : 0; };
       expect(offEarth, 'fixes off the Earth').toBe(0);
-      expect(nullIsland, 'fixes at 0, 0').toBe(0);
-      expect(outOfOrder, 'fixes out of time order').toBe(0);
+      expect(earlier, 'fixes earlier than the one before').toBe(noted('outOfOrder'));
+      expect(same, 'fixes at the same time as the one before').toBe(noted('sameTime'));
       for (const f of tr.flags) expect(Math.abs(f.lat) <= 90 && Math.abs(f.lon) <= 180, `button press ${f.n} on the Earth`).toBe(true);
 
       // Derived values: one per fix (the spreads: 512 values, or none, in sorted order), never infinite.

@@ -1,6 +1,8 @@
 import type { ColorKey, HaloKey, LoadedTrack, MeasureKey } from '../model/types';
 import { MEASURES } from '../model/types';
 import { hasMeasure } from '../color/scale';
+// The nearest time in a sorted list lives with the other number helpers; it is still found here.
+export { nearestIndex } from '../derive/geo';
 
 export const LOAD_LIMIT = 10;
 export const SHOW_LIMIT = 3;
@@ -64,12 +66,12 @@ export function measuresOf(track: LoadedTrack): ReadonlySet<MeasureKey> {
 }
 
 /**
- * New tracks start with speed for the color and HDOP for the halo; a track
- * with motion data but no fix quality shows acceleration in the halo instead.
+ * New tracks start with speed for the color and HDOP for the halo; without HDOP, the logger's horizontal accuracy,
+ * then the satellites used; a track with motion data but no fix quality shows acceleration in the halo instead.
  */
 export function defaultsFor(track: LoadedTrack): { color: ColorKey; halo: HaloKey } {
   const m = measuresOf(track);
-  return { color: 'speed', halo: m.has('hdop') ? 'hdop' : m.has('sats') ? 'sats' : m.has('accel') ? 'accel' : 'off' };
+  return { color: 'speed', halo: m.has('hdop') ? 'hdop' : m.has('hacc') ? 'hacc' : m.has('sats') ? 'sats' : m.has('accel') ? 'accel' : 'off' };
 }
 
 /** The first color range no other shown track uses, preferring the track's own. */
@@ -201,16 +203,3 @@ export function axisRange(visible: TrackItem[], offsets: Record<string, number>)
   return Number.isFinite(a) ? [a, Math.max(b, a + 1000)] : [0, 1000];
 }
 
-/** Index of the fix nearest to time t (binary search). */
-export function nearestIndex(times: Float64Array, t: number): number {
-  const n = times.length;
-  if (n === 0) return -1;
-  let lo = 0, hi = n - 1;
-  if (t <= times[0]) return 0;
-  if (t >= times[hi]) return hi;
-  while (hi - lo > 1) {
-    const mid = (lo + hi) >> 1;
-    if (times[mid] <= t) lo = mid; else hi = mid;
-  }
-  return t - times[lo] <= times[hi] - t ? lo : hi;
-}

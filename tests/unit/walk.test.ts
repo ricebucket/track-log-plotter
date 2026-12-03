@@ -11,7 +11,7 @@ const ascending = (xs: number[]) => [...xs].sort((a, b) => a - b);
 describe('lower Manhattan walk', () => {
   it('fills in every field a GPX logger writes, with no problems', () => {
     expect(tr.problems).toEqual([]);
-    expect(tr.fields).toEqual(['time', 'position', 'ele', 'speed', 'course', 'hdop', 'vdop', 'pdop', 'sats', 'fix', 'geoid', 'flags']);
+    expect(tr.fields).toEqual(['time', 'position', 'ele', 'speed', 'course', 'hdop', 'vdop', 'pdop', 'sats', 'fix', 'geoid', 'hr', 'flags']);
     expect(tr.name).toBe('Lower Manhattan walk');
     // One fix a second for about 25 minutes, with two button presses (on the bridge and at the memorial).
     expect(tr.derived.stats.intervalS).toBe(1);

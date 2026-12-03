@@ -50,7 +50,7 @@ const STANFORD = ['stanford-drive-car.nmea', 'stanford-drive-phone.gpx', 'stanfo
 const SAY: Record<Lang, Record<string, string>> = {
   en: {
     intro: 'GPS logs on a map, in your browser',
-    open: 'Open a track log from your computer',
+    open: 'Open a track log from your device',
     timeline: 'Point at the timeline: the fix card follows on the map',
     play: 'Play it back',
     color: 'Color by elevation, with speed as the halo',
@@ -62,12 +62,12 @@ const SAY: Record<Lang, Record<string, string>> = {
     closeup: 'Up close, each source shows as a thin line',
     onmap: 'Fixes and direction arrows, on or off',
     trust: 'Trust a source more, and the combined track moves toward it',
-    end: 'Your files never leave your computer',
+    end: 'Your files never leave your device',
     name: 'Manhattan walk',
   },
   zh: {
     intro: '在浏览器中把 GPS 记录画在地图上',
-    open: '打开电脑上的轨迹记录',
+    open: '打开本机上的轨迹记录',
     timeline: '指向时间轴：地图上的定位点信息卡随之移动',
     play: '回放轨迹',
     color: '用海拔作为线条颜色，用速度作为光晕',

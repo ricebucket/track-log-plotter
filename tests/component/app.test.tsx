@@ -89,8 +89,9 @@ describe('tracks panel', () => {
     expect(screen.getByRole('heading', { name: 'Track Log Plotter' })).toBeTruthy();
     expect(screen.getByText('central-park-loop-truncated.nmea')).toBeTruthy();
     expect(screen.getByText('1 problem')).toBeTruthy();
-    expect(screen.getByText('2 of 3 shown · 2 loaded')).toBeTruthy();
-    expect(screen.getByRole('status').textContent).toContain('loaded with 1 problem');
+    expect(document.querySelector('.tracks-count')!.textContent).toBe('2 of 3 shown · 2 loaded');
+    // What was left out, as the log was read, says so: one message for each kind.
+    expect(screen.getByRole('status').textContent).toContain('A cut-off last line was left out: central-park-loop-truncated.nmea.');
   });
 
   it('shapes each track\'s letter badge by its file format, and names the format on hover', () => {

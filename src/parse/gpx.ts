@@ -9,7 +9,7 @@ import { numAt } from './scan';
  * object: a tag named "constructor" or "__proto__" must not find Object's own.
  */
 const IGNORED_NAMES = new Map<string, string>(Object.entries({
-  hr: 'heartRate', heartrate: 'heartRate', cad: 'cadence', cadence: 'cadence', atemp: 'temperature',
+  cad: 'cadence', cadence: 'cadence', atemp: 'temperature',
   wtemp: 'temperature', temp: 'temperature', temperature: 'temperature', power: 'power', depth: 'depth',
   distance: 'distance', satinview: 'satsInView', satsinview: 'satsInView', sats_in_view: 'satsInView',
   sat_view: 'satsInView', satview: 'satsInView',
@@ -18,10 +18,11 @@ const IGNORED_NAMES = new Map<string, string>(Object.entries({
 /** Elements that hold others: a stray close tag never closes one of these. */
 const STRUCTURE = new Set(['gpx', 'metadata', 'trk', 'trkseg', 'trkpt', 'rte', 'rtept', 'wpt', 'extensions']);
 
-const POINT_FIELDS = new Set(['ele', 'time', 'hdop', 'vdop', 'pdop', 'sat', 'fix', 'geoidheight', 'speed', 'spd', 'sog', 'course', 'crs', 'cog', 'heading', 'name', 'sym', 'type', 'desc', 'cmt', 'src', 'link', 'magvar', 'ageofdgpsdata', 'dgpsid', 'extensions', 'text']);
+const POINT_FIELDS = new Set(['ele', 'time', 'hdop', 'vdop', 'pdop', 'sat', 'fix', 'geoidheight', 'speed', 'spd', 'sog', 'course', 'crs', 'cog', 'heading', 'name', 'sym', 'type', 'desc', 'cmt', 'src', 'link', 'magvar', 'ageofdgpsdata', 'dgpsid', 'extensions', 'text', 'hr', 'heartrate', 'steps', 'hacc', 'vacc']);
 
 /** A dilution of precision of 0 is a placeholder: real values are never below about 0.5. */
-const dop = (v: string) => { const x = num(v); return x > 0 ? x : NaN; };
+/** A dilution of precision, as the file gives it (0 included). */
+const dop = (v: string) => num(v);
 /** Number(v), read in place; NaN for a blank value (an empty <ele/> is no height, not 0 m). */
 const num = (v: string | undefined) => (v === undefined ? NaN : numAt(v, 0, v.length, NaN));
 const EXT_CONTAINERS = new Set(['TrackPointExtension', 'TrackPointExtensionv1', 'TrackPointExtensionv2', 'extensions']);
@@ -41,13 +42,17 @@ interface Point {
   speedKnown: number;
   speedVendor: number;
   course: number;
+  hr: number;
+  steps: number;
+  hacc: number;
+  vacc: number;
   name: string | null;
 }
 
 function newPoint(attrs: Map<string, string>, line: number): Point {
   return {
     lat: num(attrs.get('lat')), lon: num(attrs.get('lon')), line, t: NaN, ele: NaN, hdop: NaN, vdop: NaN,
-    pdop: NaN, sats: NaN, fixq: 0, geoid: NaN, speedKnown: NaN, speedVendor: NaN, course: NaN, name: null,
+    pdop: NaN, sats: NaN, fixq: 0, geoid: NaN, speedKnown: NaN, speedVendor: NaN, course: NaN, hr: NaN, steps: NaN, hacc: NaN, vacc: NaN, name: null,
   };
 }
 
@@ -120,10 +125,10 @@ export function parseGpx(text: string): ParsedTrack {
   let wpt: Point | null = null;
   let buf = '';
   let points = 0;
+  // Track and route points without a time, in the file's order: the log, if it has no times at all (a planned route,
+  // say); else they're left out, and counted.
+  const tb = new ColumnBuilder(true), trb = new ColumnBuilder(true);
   let timeless = 0;
-  let timelessWpt = 0;
-  /** A track or route point had a position but no time (a planned route has nothing else). */
-  let untimed = false;
   let noZone = false;
   let voidCount = 0;
   let anyKnownSpeed = false;
@@ -197,24 +202,20 @@ export function parseGpx(text: string): ParsedTrack {
         pt = null;
         if (!q) return;
         if (q.fixq === -1) { if (!ptRoute) voidCount++; return; }
-        if (!Number.isFinite(q.t)) {
-          if (!ptRoute) timeless++;
-          if (isPosition(q.lat, q.lon)) untimed = true;
-          return;
-        }
         const speed = Number.isFinite(q.speedKnown) ? q.speedKnown : q.speedVendor;
-        (ptRoute ? rb : b).push({
+        const timed = Number.isFinite(q.t);
+        if (!timed && !ptRoute) timeless++;
+        (timed ? (ptRoute ? rb : b) : (ptRoute ? trb : tb)).push({
           t: q.t, lat: q.lat, lon: q.lon, ele: q.ele, hdop: q.hdop, vdop: q.vdop, pdop: q.pdop, sats: q.sats,
-          fixq: q.fixq as FixQuality, geoid: q.geoid, speed, course: q.course, line: q.line,
+          fixq: q.fixq as FixQuality, geoid: q.geoid, speed, course: q.course, hr: q.hr, steps: q.steps, hacc: q.hacc, vacc: q.vacc, line: q.line,
         });
         return;
       }
       if (name === 'wpt' && wpt) {
         const w = wpt;
         wpt = null;
-        if (Number.isFinite(w.t) && Number.isFinite(w.lat) && Number.isFinite(w.lon)) {
-          flags.push({ n: flags.length + 1, t: w.t, lat: w.lat, lon: w.lon, name: w.name });
-        } else timelessWpt++;
+        // A waypoint without a time is kept too: a marker on the map, with no place on the timeline.
+        if (isPosition(w.lat, w.lon)) flags.push({ n: flags.length + 1, t: w.t, lat: w.lat, lon: w.lon, name: w.name });
         return;
       }
       if (name === 'name' && parent === 'trk' && trkName === null && v) { trkName = v; return; }
@@ -241,6 +242,10 @@ export function parseGpx(text: string): ParsedTrack {
         case 'name': if (direct) p.name = v || null; break;
         // Some loggers abbreviate course and speed in their extensions.
         case 'course': case 'heading': case 'crs': case 'cog': p.course = num(v); break;
+        case 'hr': case 'heartrate': if (inExt) p.hr = num(v); break;
+        case 'steps': if (inExt) p.steps = num(v); break;
+        case 'hacc': if (inExt) p.hacc = num(v); break;
+        case 'vacc': if (inExt) p.vacc = num(v); break;
         case 'speed': case 'spd': case 'sog':
           if (direct || garmin) { p.speedKnown = num(v); anyKnownSpeed = true; }
           else if (inExt) { p.speedVendor = num(v); anyVendorSpeed = true; }
@@ -253,10 +258,14 @@ export function parseGpx(text: string): ParsedTrack {
     },
   });
 
+  // The track; else a route (some converters save a recorded track as one); else, with no times at all, the track's
+  // points in the file's order, or the route's.
   const useRoute = b.n === 0 && rb.n > 0;
-  const src = useRoute ? rb : b;
+  const noTimes = b.n === 0 && rb.n === 0 && (tb.n > 0 || trb.n > 0);
+  const timelessRoute = noTimes && tb.n === 0;
+  const src = noTimes ? (timelessRoute ? trb : tb) : useRoute ? rb : b;
   let cols = src.build();
-  if (useRoute) notes.push({ kind: 'route' });
+  if (useRoute || timelessRoute) notes.push({ kind: 'route' });
 
   // A logger that repeats its last position, once a second, until it has a new one: the repeats say
   // nothing (and their speed of 0 misleads), so they go, and the step across them isn't a gap.
@@ -284,16 +293,16 @@ export function parseGpx(text: string): ParsedTrack {
 
   if (!result.wellFormed) problems.push({ kind: 'badXml', line: result.line, kept: cols.n });
   else if (!result.complete || stack.length > 0) problems.push({ kind: 'unclosed', kept: cols.n });
-  if (src.counts.backwards) problems.push({ kind: 'backwards', count: src.counts.backwards, line: src.counts.backwardsLine });
-  if (src.counts.jumps) problems.push({ kind: 'jump', count: src.counts.jumps, line: src.counts.jumpLine });
-  if (cols.n === 0) problems.push(untimed ? { kind: 'noFixes', timeless: true } : { kind: 'noFixes' });
+  if (cols.n === 0) problems.push({ kind: 'noFixes' });
 
   if (noZone) notes.push({ kind: 'noZone' });
-  const noPosition = voidCount + src.counts.noPosition;
-  if (noPosition) notes.push({ kind: 'void', count: noPosition });
-  if (timeless) notes.push({ kind: 'timeless', count: timeless });
-  if (src.counts.duplicates) notes.push({ kind: 'duplicates', count: src.counts.duplicates });
-  if (timelessWpt) notes.push({ kind: 'timelessWaypoints', count: timelessWpt });
+  if (noTimes) notes.push({ kind: 'noTimes' });
+  else if (timeless && !useRoute) notes.push({ kind: 'timeless', count: timeless });
+  if (voidCount) notes.push({ kind: 'void', count: voidCount });
+  if (src.counts.badPosition) notes.push({ kind: 'badPosition', count: src.counts.badPosition });
+  if (src.counts.nullIsland) notes.push({ kind: 'nullIsland', count: src.counts.nullIsland });
+  if (src.counts.outOfOrder) notes.push({ kind: 'outOfOrder', count: src.counts.outOfOrder, line: src.counts.outOfOrderLine });
+  if (src.counts.sameTime) notes.push({ kind: 'sameTime', count: src.counts.sameTime });
   if (ignored.size) notes.push({ kind: 'ignored', fields: [...ignored].sort() });
 
   const fields: FieldKey[] = ['time', 'position'];
@@ -306,11 +315,13 @@ export function parseGpx(text: string): ParsedTrack {
   if (present(cols, 'sats')) fields.push('sats');
   if (cols.fixq.some((q) => q > 0)) fields.push('fix');
   if (present(cols, 'geoid')) fields.push('geoid');
+  for (const k of ['hr', 'steps', 'hacc', 'vacc'] as const) if (present(cols, k)) fields.push(k);
   if (flags.length) fields.push('flags');
+  if (noTimes) fields.shift();
 
   return {
-    format: 'gpx', creator, name: useRoute ? rteName : trkName, cols, flags, problems, notes, fields, lines: useRoute ? routePoints : points,
-    ...(noZone ? { clock: 'utc' } : {}), ...(bridged ? { bridged } : {}),
+    format: 'gpx', creator, name: useRoute || timelessRoute ? rteName : trkName, cols, flags, problems, notes, fields, lines: useRoute || timelessRoute ? routePoints : points,
+    ...(noZone ? { clock: 'utc' } : {}), ...(bridged ? { bridged } : {}), ...(noTimes ? { timeless: true as const } : {}),
   };
 }
 

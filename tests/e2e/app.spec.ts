@@ -3,8 +3,9 @@
 // a real server.
 import { expect, test } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { writeFileSync } from 'node:fs';
-import { mapSettled, open, openAs, pillSides, stubNetwork, textLines, wideFont } from './helpers';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { inflateRawSync } from 'node:zlib';
+import { expectExportFits, exportFit, mapSettled, open, openAs, pillSides, stubNetwork, textLines, wideFont } from './helpers';
 import { bigFusionLog } from '../helpers/big-logs';
 
 test.beforeEach(async ({ page }) => {
@@ -302,6 +303,135 @@ test("colors the select bar's Remove button red, and solid red when it asks", as
   expect(await rgb('color')).toEqual([255, 255, 255]);
 });
 
+test('exports a log from its card as GPX and as KMZ, each saved under its name', async ({ page }) => {
+  await open(page, 'central-park-loop.nmea');
+  await mapSettled(page);
+  const menu = page.getByRole('menu', { name: 'Export as' });
+  await page.getByRole('button', { name: 'Export' }).click();
+  await expect(menu.getByRole('menuitem')).toHaveText(['GPX trackcentral-park-loop converted.gpx', 'KMZ for Google Earthcentral-park-loop converted.kmz']);
+  // Inside the panel, which would cut off what lies past its edge.
+  const pane = (await page.locator('.panel-body').boundingBox())!, box = (await menu.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(pane.x);
+  expect(box.x + box.width).toBeLessThanOrEqual(pane.x + pane.width);
+  const [gpx] = await Promise.all([page.waitForEvent('download'), menu.getByRole('menuitem', { name: /^GPX track/ }).click()]);
+  expect(gpx.suggestedFilename()).toBe('central-park-loop converted.gpx');
+  const text = readFileSync((await gpx.path())!, 'utf8');
+  expect(text).toMatch(/^<\?xml version="1\.0" encoding="UTF-8"\?>\n<gpx version="1\.1" creator="Track Log Plotter"/);
+  expect((text.match(/<trkpt /g) ?? []).length).toBeGreaterThan(100);
+  // The KMZ: a ZIP whose one file, doc.kml, the browser compressed.
+  await page.getByRole('button', { name: 'Export' }).click();
+  const [kmz] = await Promise.all([page.waitForEvent('download'), menu.getByRole('menuitem', { name: /^KMZ/ }).click()]);
+  expect(kmz.suggestedFilename()).toBe('central-park-loop converted.kmz');
+  const zip = readFileSync((await kmz.path())!);
+  expect(zip.readUInt32LE(0)).toBe(0x04034b50);
+  expect([zip.readUInt16LE(8), zip.subarray(30, 30 + zip.readUInt16LE(26)).toString()]).toEqual([8, 'doc.kml']);
+  const raw = inflateRawSync(zip.subarray(30 + zip.readUInt16LE(26), 30 + zip.readUInt16LE(26) + zip.readUInt32LE(18)));
+  expect(raw.length).toBe(zip.readUInt32LE(22));
+  const kml = raw.toString();
+  expect((kml.match(/<when>/g) ?? []).length).toBe((text.match(/<trkpt /g) ?? []).length);
+  // No notice for a file this quick.
+  await expect(page.locator('.export-toast')).toHaveCount(0);
+});
+
+test("keeps Properties, Export and Remove on one row of the card, in the CI runners' wide fallback font", async ({ page }) => {
+  await wideFont(page);
+  // A log whose times have no zone: its Properties button reads "Properties & time zone", the longest label.
+  await open(page, 'roosevelt-island-run.csv');
+  const row = page.locator('.track-row.is-selected .card-actions');
+  const [p, e, r] = await Promise.all(['.btn-outline >> nth=0', '.export .btn-outline', '.danger'].map(async (q) => (await row.locator(q).boundingBox())!));
+  const card = (await page.locator('.track-row.is-selected').boundingBox())!;
+  // On one line, in order, apart, and inside the card; a label that doesn't fit is cut, its full text on hover.
+  for (const b of [e, r]) expect(Math.abs(b.y + b.height / 2 - (p.y + p.height / 2))).toBeLessThan(2);
+  expect(p.x + p.width).toBeLessThanOrEqual(e.x);
+  expect(e.x + e.width).toBeLessThanOrEqual(r.x);
+  expect(p.x).toBeGreaterThanOrEqual(card.x);
+  expect(r.x + r.width).toBeLessThanOrEqual(card.x + card.width);
+  await expect(row.getByRole('button', { name: 'Properties & time zone' })).toBeVisible();
+});
+
+test("shows Export's label only where it fits: beside \"Properties & time zone\" it's just its icon, until there's room", async ({ page }) => {
+  // The labels used to share out what room there was, both cut off: "Properties & t…" and "E…".
+  await open(page, 'roosevelt-island-run.csv');
+  const row = page.locator('.track-row.is-selected .card-actions');
+  await expect(row.getByRole('button', { name: 'Properties & time zone' })).toBeVisible();
+  expect((await expectExportFits(row)).icon).toBe(true);
+  // As its icon it's still Export, to a screen reader too, and opens the same menu.
+  const exp = row.getByRole('button', { name: 'Export' });
+  await exp.click();
+  await expect(page.getByRole('menu').getByRole('menuitem', { name: /^GPX/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(exp).toBeFocused();
+  // A wider panel has room for the label, which comes back (the row's new width is reported with the next frame);
+  // and goes again with the room.
+  const wide = await page.addStyleTag({ content: ':root { --panel-w: 600px !important; }' });
+  await expect.poll(async () => (await exportFit(row)).icon).toBe(false);
+  await expectExportFits(row);
+  expect((await exp.locator('.btn-label').boundingBox())!.width).toBeGreaterThan(20);
+  await wide.evaluate((s) => (s as Element).remove());
+  await expect.poll(async () => (await exportFit(row)).icon).toBe(true);
+  await expectExportFits(row);
+  // In Chinese the labels are shorter: checked again.
+  await page.getByRole('button', { name: /Options/ }).click();
+  await page.getByRole('button', { name: '中文' }).click();
+  await expect(row.getByRole('button', { name: '属性与时区' })).toBeVisible();
+  await expectExportFits(row);
+});
+
+test('keeps "Properties & time zone" while Remove? asks, cut off, with its full text on hover', async ({ page }) => {
+  // Even beside Export's icon, Remove? leaves it too little room (in the web font, 97 px of the 134 it needs). The
+  // label stays, cut off, for the 4 seconds Remove? asks, rather than give way to the page icon alone.
+  await open(page, 'roosevelt-island-run.csv');
+  const row = page.locator('.track-row.is-selected .card-actions');
+  await row.getByRole('button', { name: 'Remove this track' }).click();
+  await expect(row.getByRole('button', { name: 'Remove?' })).toBeVisible();
+  expect(await expectExportFits(row)).toEqual({ icon: true, propsCut: true });
+  const props = row.getByRole('button', { name: 'Properties & time zone' });
+  expect((await props.locator('.btn-label').boundingBox())!.width).toBeGreaterThan(40);
+  await props.hover();
+  await expect(page.locator('.tip-bubble')).toHaveText('Properties & time zone');
+  // Pointing at it doesn't stop Remove? asking.
+  await expect(row.getByRole('button', { name: 'Remove?' })).toBeVisible();
+});
+
+test("gives Export's label up while Remove? asks, and takes it back after", async ({ page }) => {
+  // A log whose times have a zone: plain "Properties". Asking, the row used to read "Prop…", "E…" and "Remove?".
+  await open(page, 'roosevelt-island-run.gpx');
+  const row = page.locator('.track-row.is-selected .card-actions');
+  await expect(row.getByRole('button', { name: 'Properties', exact: true })).toBeVisible();
+  const before = await expectExportFits(row);
+  await row.getByRole('button', { name: 'Remove this track' }).click();
+  await expect(row.getByRole('button', { name: 'Remove?' })).toBeVisible();
+  expect(await expectExportFits(row)).toEqual({ icon: true, propsCut: false });
+  // Moving on stops it asking.
+  await page.keyboard.press('Tab');
+  await expect(row.getByRole('button', { name: 'Remove this track' })).toBeVisible();
+  expect(await expectExportFits(row)).toEqual(before);
+});
+
+test('moves a track up or down the list by dragging its grip in select mode', async ({ page }) => {
+  await open(page, 'central-park-loop.nmea', 'roosevelt-island-run.gpx', 'lower-manhattan-walk.gpx');
+  await mapSettled(page);
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  const order = () => page.locator('.track-row').evaluateAll((rows) => rows.map((r) => (r as HTMLElement).dataset.track));
+  expect(await order()).toEqual(['A', 'B', 'C']);
+  // A's grip, pressed and dragged down past the middle of C's row.
+  const g = (await page.getByRole('button', { name: 'Move track A' }).boundingBox())!;
+  const c = (await page.locator('.track-row[data-track="C"]').boundingBox())!;
+  await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(g.x + g.width / 2, c.y + c.height * 0.8, { steps: 12 });
+  // On the way, the row follows the pointer above the others.
+  await expect(page.locator('.track-list > li.is-dragging')).toHaveCount(1);
+  await page.mouse.up();
+  await expect.poll(order).toEqual(['B', 'C', 'A']);
+  // Nothing was ticked, and the keyboard moves it back up.
+  await expect(page.getByRole('toolbar', { name: 'Act on the selected tracks' }).getByText('0 selected')).toBeVisible();
+  await page.getByRole('button', { name: 'Move track A' }).press('Home');
+  await expect.poll(order).toEqual(['A', 'B', 'C']);
+  await expect(page.getByRole('button', { name: 'Move track A' })).toBeFocused();
+});
+
 test('combines two logs from select mode: the new track, its logs on the map and the timeline, and its trust', async ({ page }) => {
   await open(page, 'stanford-drive-car.nmea', 'stanford-drive-phone.gpx');
   await mapSettled(page);
@@ -359,7 +489,7 @@ test("grows the timeline pane to hold a combined track's source lanes, and keeps
   // Two of its sources shown beside it as tracks of their own: two more lanes.
   await page.getByRole('button', { name: 'Show track A' }).click();
   await page.getByRole('button', { name: 'Show track B' }).click();
-  await expect(page.locator('.tl-lanes > .lane:not(.log-lane)')).toHaveCount(3);
+  await expect(page.locator('.tl-lane-list > .lane:not(.log-lane)')).toHaveCount(3);
   const pane = (await page.locator('.timeline').boundingBox())!;
   const lanes = page.locator('.tl-lanes .lane');
   for (let k = 0; k < await lanes.count(); k++) {
@@ -368,8 +498,11 @@ test("grows the timeline pane to hold a combined track's source lanes, and keeps
   }
   const ticks = (await page.locator('.tl-ticks').boundingBox())!;
   expect(ticks.y + ticks.height).toBeLessThanOrEqual(pane.y + pane.height);
-  const footer = (await page.locator('.map-footer').boundingBox())!;
-  expect(footer.y + footer.height).toBeLessThanOrEqual(pane.y);
+  // The footer follows the pane's height once it is passed on (at the next frame): read it once that's done.
+  await expect.poll(async () => {
+    const footer = (await page.locator('.map-footer').boundingBox())!, now = (await page.locator('.timeline').boundingBox())!;
+    return footer.y + footer.height - now.y;
+  }).toBeLessThanOrEqual(0);
 });
 
 test('draws a dot for each track too small to see, a combined track\'s diamond included', async ({ page }) => {
@@ -529,6 +662,35 @@ test('dragging along a track moves the cursor and the fix card with it', async (
   expect(Math.abs(after.x - b.x) + Math.abs(after.y - b.y)).toBeLessThan(3);
 });
 
+test('a click on a log without times opens the fix card at the nearest point, and dragging along the line moves it', async ({ page }) => {
+  // A straight walk north-east, with a height at each point and no times: it opens without a timeline.
+  const pts = Array.from({ length: 101 }, (_, k) => `<trkpt lat="${(40.7 + k / 10_000).toFixed(4)}" lon="${(-74.01 + k / 10_000).toFixed(4)}"><ele>${k}</ele></trkpt>`);
+  const text = `<?xml version="1.0"?>\n<gpx version="1.1" creator="Test"><trk><trkseg>\n${pts.join('\n')}\n</trkseg></trk></gpx>\n`;
+  await page.locator('#tlp-file-input').setInputFiles({ name: 'route.gpx', mimeType: 'application/gpx+xml', buffer: Buffer.from(text) });
+  await mapSettled(page);
+  await expect(page.getByRole('region', { name: 'Timeline' })).toHaveCount(0);
+  // The fit puts the walk's ends at the fitted box's corners: point k is k% of the way from the bottom left to the top right.
+  const [x0, y0, x1, y1] = (await page.locator('.map').getAttribute('data-fit-box'))!.split(' ').map(Number);
+  const point = (k: number) => ({ x: x0 + ((x1 - x0) * k) / 100, y: y1 + ((y0 - y1) * k) / 100 });
+  const card = page.locator('.tooltip');
+  const shown = async () => Number(/Fix (\d+)/.exec((await card.locator('.tip-source').textContent())!)![1]) - 1;
+  await page.mouse.click(point(30).x, point(30).y);
+  await expect(card).toBeVisible();
+  await expect(card.locator('.tip-time')).toHaveCount(0);
+  expect(Math.abs((await shown()) - 30)).toBeLessThanOrEqual(1);
+  // Pressed on the line and dragged along it: the card's point follows the pointer, and the map doesn't pan.
+  await page.mouse.move(point(30).x, point(30).y);
+  await page.mouse.down();
+  await page.mouse.move(point(50).x, point(50).y, { steps: 6 });
+  await page.mouse.move(point(70).x, point(70).y, { steps: 6 });
+  await expect.poll(async () => Math.abs((await shown()) - 70)).toBeLessThanOrEqual(1);
+  await page.mouse.up();
+  const at = point(await shown());
+  expect(Math.abs(Number(await card.getAttribute('data-x')) - at.x) + Math.abs(Number(await card.getAttribute('data-y')) - at.y)).toBeLessThan(4);
+  await card.getByRole('button', { name: 'Close' }).click();
+  await expect(card).toHaveCount(0);
+});
+
 test('during playback, hovering the timeline leaves the cursor alone but a press moves it', async ({ page }) => {
   await open(page, 'central-park-loop.nmea');
   const lanes = (await page.locator('.tl-lanes').boundingBox())!;
@@ -590,6 +752,96 @@ test('snaps the cursor to a fix when hovering a gap', async ({ page }) => {
   // The middle of the timeline is the night's gap.
   await page.mouse.move(lanes.x + 150 + (lanes.width - 150) * 0.5, lanes.y + 20);
   await expect(page.locator('.tl-values')).toContainText('km/h');
+});
+
+test('leaves the map to the pointer below the Options button and beside the zoom buttons', async ({ page }) => {
+  // The map buttons' box was as wide as the Options button: a dead patch over the map, where neither a click nor
+  // the wheel reached it.
+  await open(page, 'central-park-loop.nmea');
+  await mapSettled(page);
+  const options = (await page.locator('.bm-button').boundingBox())!, zoom = (await page.locator('.zoom-stack').boundingBox())!;
+  const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.className, [options.x + 20, zoom.y + 20]);
+  expect(hit).toContain('maplibregl-canvas');
+});
+
+test("opens a file's own time zone list in a short window with its zones in view", async ({ page }) => {
+  // A phone on its side gets the desktop layout. The list took the timeline's height off its own, though it opens from
+  // the top beside the panel: at 844 x 340 it had no room left for a single zone.
+  await page.setViewportSize({ width: 844, height: 340 });
+  await open(page, 'central-park-loop-motion.csv');
+  await page.locator('.track-row[data-track="A"]').getByRole('button', { name: /^Properties/ }).click();
+  await page.locator('[data-clock-trigger]').click();
+  // Two zones at least, whole, inside the list and the window.
+  const inView = await page.locator('.zone-picker.clock').evaluate((sheet) => {
+    const list = sheet.querySelector('.zone-list')!.getBoundingClientRect();
+    return [...sheet.querySelectorAll('.zone-list button')].filter((b) => { const r = b.getBoundingClientRect(); return r.top >= list.top && r.bottom <= Math.min(list.bottom, innerHeight); }).length;
+  });
+  expect(inView).toBeGreaterThanOrEqual(2);
+  const sheet = (await page.locator('.zone-picker.clock').boundingBox())!;
+  expect(sheet.y + sheet.height).toBeLessThanOrEqual(340);
+});
+
+test("leaves the timeline's header to the timeline in a short window, and opens its time zone list from the top", async ({ page }) => {
+  // A phone on its side gets the desktop layout. The zoom buttons reached down over the timeline's header (a press on
+  // Minimize zoomed out), and the time zone list, opening above the timeline, had no room for a single zone.
+  await page.setViewportSize({ width: 844, height: 340 });
+  await open(page, 'central-park-loop.nmea');
+  await mapSettled(page);
+  // What a press in the middle of each of the header's buttons reaches: the button itself.
+  const covered = await page.locator('.tl-head button').evaluateAll((buttons) => buttons.filter((b) => {
+    const r = b.getBoundingClientRect(), at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return !(at && b.contains(at));
+  }).map((b) => b.getAttribute('aria-label') ?? b.textContent));
+  expect(covered).toEqual([]);
+  await expect(page.locator('.zoom-btn')).toHaveCount(2);
+  for (const zoom of await page.locator('.zoom-btn').all()) await expect(zoom).toBeHidden();
+  await page.locator('.timeline [data-zone-trigger]').click();
+  // Four zones at least, whole, inside the list and the window.
+  const picker = page.locator('.zone-picker:not(.clock)');
+  const inView = await picker.evaluate((sheet) => {
+    const list = sheet.querySelector('.zone-list')!.getBoundingClientRect();
+    return [...sheet.querySelectorAll('.zone-list button')].filter((b) => { const r = b.getBoundingClientRect(); return r.top >= list.top && r.bottom <= Math.min(list.bottom, innerHeight); }).length;
+  });
+  expect(inView).toBeGreaterThanOrEqual(4);
+  const box = (await picker.boundingBox())!;
+  expect([box.y >= 0, box.y + box.height <= 340]).toEqual([true, true]);
+  // In a taller window the zoom buttons are back, and the list opens above the timeline as before.
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 844, height: 700 });
+  await expect(page.locator('.zoom-btn').first()).toBeVisible();
+  await page.locator('.timeline [data-zone-trigger]').click();
+  const tall = (await picker.boundingBox())!, timeline = (await page.locator('.timeline').boundingBox())!;
+  expect(tall.y + tall.height).toBeLessThanOrEqual(timeline.y);
+});
+
+/** A walk north through Central Park at 1.5 m/s, a fix a second, that has no fix for five minutes on the way. */
+function gapWalk(): string {
+  const t0 = Date.UTC(2026, 5, 14, 9, 0, 0);
+  const pts: string[] = [];
+  for (let i = 0; i < 600; i++) {
+    if (i >= 150 && i < 450) continue;
+    pts.push(`<trkpt lat="${(40.7712 + (i * 1.5) / 110_540).toFixed(7)}" lon="-73.9742000"><time>${new Date(t0 + i * 1000).toISOString()}</time></trkpt>`);
+  }
+  return `<?xml version="1.0"?><gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>${pts.join('')}</trkseg></trk></gpx>`;
+}
+
+test("draws direction arrows along a gap's dotted line too, while both show", async ({ page }, info) => {
+  const file = info.outputPath('gap-walk.gpx');
+  writeFileSync(file, gapWalk());
+  await page.locator('#tlp-file-input').setInputFiles(file);
+  await mapSettled(page);
+  const map = page.locator('.map');
+  // How many arrows the map placed on the track, and on the gap's 450 m line.
+  const placed = async () => [Number(await map.getAttribute('data-arrows')), Number(await map.getAttribute('data-gap-arrows'))];
+  await expect.poll(async () => (await placed()).map((k) => k > 0)).toEqual([true, true]);
+  const arrows = page.getByRole('button', { name: 'Direction arrows' });
+  await arrows.click();
+  await expect.poll(placed).toEqual([0, 0]);
+  await arrows.click();
+  await expect.poll(async () => (await placed()).map((k) => k > 0)).toEqual([true, true]);
+  // With the gaps hidden, the arrows stay on the track.
+  await page.getByRole('button', { name: 'Gaps', exact: true }).click();
+  await expect.poll(async () => (await placed()).map((k) => k > 0)).toEqual([true, false]);
 });
 
 test('zooms into a dragged range and back out with Reset zoom', async ({ page }) => {
@@ -738,12 +990,12 @@ test("draws the tracks on a plain background, with a notice, when the basemap ca
   // The basemap's style can't be fetched (its server is down or blocked).
   await page.route('**/styles/**', (route) => route.abort());
   await page.reload();
-  // A damaged file: its own notice goes below the map's.
+  // A damaged file: its own notice (its cut-off last line was left out) goes below the map's.
   await open(page, 'central-park-loop-truncated.nmea');
   const notice = page.getByRole('status').filter({ hasText: "The basemap couldn't load" });
   await expect(notice).toBeVisible();
   await mapSettled(page);
-  const toast = page.getByRole('status').filter({ hasText: 'loaded with 1 problem' });
+  const toast = page.getByRole('status').filter({ hasText: 'A cut-off last line was left out' });
   await expect(toast).toBeVisible();
   const above = (await notice.boundingBox())!;
   expect((await toast.boundingBox())!.y).toBeGreaterThanOrEqual(above.y + above.height);

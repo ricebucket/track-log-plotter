@@ -98,7 +98,7 @@ const RENAMED: Record<string, string> = {
   'Asia/Calcutta': 'Asia/Kolkata', 'Europe/Kiev': 'Europe/Kyiv', 'Asia/Saigon': 'Asia/Ho_Chi_Minh',
   'Asia/Katmandu': 'Asia/Kathmandu', 'Asia/Rangoon': 'Asia/Yangon', 'America/Godthab': 'America/Nuuk',
   'Atlantic/Faeroe': 'Atlantic/Faroe', 'Pacific/Truk': 'Pacific/Chuuk', 'Pacific/Ponape': 'Pacific/Pohnpei',
-  'Pacific/Enderbury': 'Pacific/Kanton',
+  'Pacific/Enderbury': 'Pacific/Kanton', 'Africa/Asmera': 'Africa/Asmara',
 };
 
 /** A zone's id as it is written now: "Asia/Kolkata" for the "Asia/Calcutta" a browser may list. */
@@ -144,7 +144,8 @@ export interface ZoneOption { id: string; name: string; city: string; offset: st
 
 /** Zones matching a search (by the browser's id or the current one, or by offset), sorted by offset, with offsets on the given date. */
 export function searchZones(query: string, t: number): ZoneOption[] {
-  const q = query.trim().toLowerCase().replace(/\s+/g, ' ');
+  // The query is read as the ids are: "America/New_York", "new_york" and "New  York" all find New York.
+  const q = query.toLowerCase().replace(/[\s_]+/g, ' ').trim();
   const has = (s: string) => s.toLowerCase().replace(/_/g, ' ').includes(q);
   const out: ZoneOption[] = [];
   for (const id of allZones()) {

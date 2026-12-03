@@ -11,7 +11,10 @@
 //     bounds), lat: 40.78 or "lon": -73.96 (code, JSON), lat = 40.78;
 //   - NMEA: 4046.80,N,07357.60,W;
 //   - with N/S/E/W letters: 40.78N,73.96W (the older Columbus Fusion layout), 40.78° N;
-//   - number pairs with 2 or more decimals: 40.78, -73.96, or [-73.96, 40.78].
+//   - number pairs with 2 or more decimals: 40.78, -73.96, or [-73.96, 40.78], also with the comma written %2C,
+//     as in a Google Maps link.
+// A file in UTF-16 (which the app reads) or in another single-byte encoding is read as text too: only images and
+// videos are skipped.
 import { describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -19,6 +22,7 @@ import { basename, join, relative } from 'node:path';
 import { NYC, ROOT, STANFORD, STANFORD_FIXTURE, STANFORD_TEST, fixtureNames, load } from '../helpers/fixtures';
 import { parseText } from '../../src/parse/index';
 import { nmeaChecksum } from '../../src/parse/nmea';
+import { googleViewUrl } from '../../src/links/google';
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
@@ -69,7 +73,8 @@ function coordinates(text: string): Found[] {
   for (const m of text.matchAll(LETTERS)) {
     out.push({ how: 'letters', lat: Number(m[1]) * (/s/i.test(m[2]) ? -1 : 1), lon: Number(m[3]) * (/w/i.test(m[4]) ? -1 : 1), at: m.index, text: m[0] });
   }
-  for (const m of text.replace(SENTENCE, (s) => ' '.repeat(s.length)).matchAll(PAIR)) {
+  // A comma written %2C (a URL) is a comma, its two spare places spaces, so the matches keep their places.
+  for (const m of text.replace(SENTENCE, (s) => ' '.repeat(s.length)).replace(/%2C/gi, ',  ').matchAll(PAIR)) {
     const a = Number(`${m[1]}.${m[2]}`), b = Number(`${m[3]}.${m[4]}`);
     // Two small numbers with few decimals are readings (DOPs, g, shares), not a place: 0.05, 0.12.
     if (Math.abs(a) < 10 && Math.abs(b) < 10 && (m[2].length < 4 || m[4].length < 4)) continue;
@@ -100,9 +105,20 @@ function committable(): string[] {
   return execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: ROOT, encoding: 'utf8' }).split('\0').filter(Boolean);
 }
 
-/** A file's text, or null when it isn't text (not UTF-8: images, videos). The NUL bytes the older Fusion layout pads its fields with are dropped. */
-function textOf(bytes: Uint8Array): string | null {
-  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes).replaceAll('\0', ''); } catch { return null; }
+/** Files that aren't text: their bytes would only make up numbers. */
+const BINARY = /\.(png|jpe?g|gif|webp|ico|mp4|webm|woff2?|zip|pdf)$/i;
+
+/**
+ * A file's text, or null for an image or a video. UTF-16 with its byte-order mark (which the app reads) is decoded as
+ * such; anything else that isn't UTF-8 as Latin-1, byte for byte, where every digit and letter of a coordinate shows.
+ * The NUL bytes the older Fusion layout pads its fields with are dropped.
+ */
+function textOf(bytes: Uint8Array, name: string): string | null {
+  if (BINARY.test(name)) return null;
+  const bom = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : null;
+  let text: string;
+  try { text = new TextDecoder(bom ?? 'utf-8', { fatal: !bom }).decode(bytes); } catch { text = new TextDecoder('latin1').decode(bytes); }
+  return text.replaceAll('\0', '');
 }
 
 const lineAt = (text: string, at: number) => text.slice(0, at).split('\n').length;
@@ -145,6 +161,7 @@ const NOTATIONS: Record<string, (p: Place) => string> = {
   'a pair with 2 decimals': (p) => `near ${p.lat.toFixed(2)}, ${p.lon.toFixed(2)}`,
   'a GeoJSON pair': (p) => `"coordinates": [${p.lon.toFixed(5)}, ${p.lat.toFixed(5)}]`,
   'a Columbus Fusion row': (p) => `T,260614,130500,${p.lat.toFixed(7)},${p.lon.toFixed(7)},25.0,18.0,90.0,0.05,0.12,0.99`,
+  'a Google Maps link': (p) => googleViewUrl(p.lat, p.lon, 14, 'roadmap'),
 };
 
 describe('privacy guard', () => {
@@ -180,7 +197,7 @@ describe('privacy guard', () => {
     let files = 0, checked = 0;
     for (const f of committable()) {
       let text: string | null;
-      try { text = textOf(readFileSync(join(ROOT, f))); } catch { continue; } // deleted, not yet committed
+      try { text = textOf(readFileSync(join(ROOT, f)), f); } catch { continue; } // deleted, not yet committed
       if (text === null) continue;
       files++;
       const stanfordOk = f === STANFORD_TEST || (f.startsWith('tests/fixtures/') && STANFORD_FIXTURE.test(basename(f)));
@@ -229,6 +246,21 @@ describe('the coordinate scan', () => {
     }
   });
 
+  it('reads a log in UTF-16 or in a single-byte encoding as text, where it skipped them as binary', () => {
+    const utf16 = (text: string, be = false) => {
+      const out = new Uint8Array(2 + text.length * 2);
+      out.set(be ? [0xfe, 0xff] : [0xff, 0xfe]);
+      for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); out[2 + 2 * i + (be ? 1 : 0)] = c & 0xff; out[2 + 2 * i + (be ? 0 : 1)] = c >> 8; }
+      return out;
+    };
+    expect(strays(coordinates(textOf(utf16(rmc(atSea, 0)), 'log.nmea')!))).toHaveLength(1);
+    expect(strays(coordinates(textOf(utf16(rmc(atSea, 0), true), 'log.nmea')!))).toHaveLength(1);
+    // A GPX in Latin-1: its name isn't UTF-8.
+    const latin1 = Uint8Array.from(`<wpt lat="${atSea.lat.toFixed(5)}" lon="${atSea.lon.toFixed(5)}"><name>Caf\xe9</name></wpt>`, (c) => c.charCodeAt(0));
+    expect(strays(coordinates(textOf(latin1, 'route.gpx')!))).toHaveLength(1);
+    expect(textOf(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), 'docs/screenshots/desktop-en.png')).toBeNull();
+  });
+
   it("reads what the app's readers leave out: a waypoint without a time, the bounds, a sentence that fails its checksum", () => {
     // A GPX file whose fixes all lie in New York City, with its bounds and a waypoint without a time in the Atlantic.
     const fixes = Array.from({ length: 30 }, (_, i) => NOTATIONS['a GPX fix']({ lat: nyc.lat + i * 1e-4, lon: nyc.lon }).replace('13:00:00', `13:00:${String(i).padStart(2, '0')}`));
@@ -252,10 +284,10 @@ describe('the coordinate scan', () => {
 
   it('reads a file padded with NUL bytes as text, and skips only files that are not text', () => {
     const padded = `1\0\0,T\0,260614,130500,${letters(atSea, '\0\0\0')},25\0\0`;
-    const text = textOf(new TextEncoder().encode(padded));
+    const text = textOf(new TextEncoder().encode(padded), 'log.csv');
     expect(text).not.toBeNull();
     expect(strays(coordinates(text!))).toHaveLength(1);
-    expect(textOf(Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]))).toBeNull();
+    expect(textOf(Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]), 'docs/a.png')).toBeNull();
   });
 
   it('passes what is not a place: positions off the Earth, 0, 0, readings, and an unsigned west longitude for NMEA', () => {

@@ -54,7 +54,8 @@ export function ZonePicker({ at, value, onPick, onClose, trigger, title, quick =
       </label>
       <div class="zone-list" role="radiogroup" aria-labelledby="zone-h">
         {quick && !q && [option('local', t('clock.thisDevice'), '', offsetLabel(at, 'local')), option('utc', 'UTC', '', 'UTC')]}
-        {list.map((z) => option(z.id, z.city, z.name, z.offset))}
+        {/* The browser's own "UTC" is the app's UTC choice: shown once, and picked as that (not as a zone of the list). */}
+        {list.map((z) => (z.id !== 'UTC' ? option(z.id, z.city, z.name, z.offset) : quick && !q ? null : option('utc', z.city, z.name, z.offset)))}
         {list.length === 0 && <span class="muted small">{t('zone.none')}</span>}
       </div>
       <span class="muted small">{t('zone.note')}</span>

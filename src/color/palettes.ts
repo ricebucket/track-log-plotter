@@ -35,8 +35,8 @@ export const SINGLE = {
   mag: { light5: ['#041586', '#670dbd', '#cb228e', '#fb5a46', '#f4b00c'], dark5: ['#5a67f5', '#b845c4', '#f0607a', '#fd9d3a', '#f3f04b'] },
   /** Fix quality (HDOP, satellites): green to red. */
   qual: { light4: ['#029e72', '#f0c12a', '#ec7c0e', '#be2132'], dark4: ['#22b988', '#fad03e', '#f98f3a', '#e2484f'] },
-  /** Fix type: plain GPS, corrected. */
-  fix: { light2: ['#b3bfd2', '#008660'], dark2: ['#677284', '#37d59f'] },
+  /** Fix type: plain GPS, corrected, not measured (estimated, entered by hand or simulated). */
+  fix: { light3: ['#b3bfd2', '#008660', '#ec7c0e'], dark3: ['#677284', '#37d59f', '#f98f3a'] },
 };
 
 /** Letter badge for a hidden track. */
@@ -46,14 +46,14 @@ export const HIDDEN_BADGE = '#9aa2a9';
 export function palette(fam: number, key: ColorKey, dark: boolean, single: boolean): string[] {
   if (single) {
     if (key === 'none') return [dark ? '#8cacff' : '#675aff'];
-    if (key === 'fix') return dark ? SINGLE.fix.dark2 : SINGLE.fix.light2;
-    if (key === 'hdop' || key === 'sats') return dark ? SINGLE.qual.dark4 : SINGLE.qual.light4;
+    if (key === 'fix') return dark ? SINGLE.fix.dark3 : SINGLE.fix.light3;
+    if (key === 'hdop' || key === 'hacc' || key === 'vacc' || key === 'sats') return dark ? SINGLE.qual.dark4 : SINGLE.qual.light4;
     return dark ? SINGLE.mag.dark5 : SINGLE.mag.light5;
   }
   const F = FAMILIES[((fam % 3) + 3) % 3];
   if (key === 'none') return [(dark ? F.dark5 : F.light5)[2]];
-  if (key === 'fix') return dark ? [F.dark5[1], F.dark5[4]] : [F.light5[0], F.light5[3]];
-  if (key === 'hdop' || key === 'sats') return dark ? F.dark4 : F.light4;
+  if (key === 'fix') return dark ? [F.dark5[1], F.dark5[4], SINGLE.fix.dark3[2]] : [F.light5[0], F.light5[3], SINGLE.fix.light3[2]];
+  if (key === 'hdop' || key === 'hacc' || key === 'vacc' || key === 'sats') return dark ? F.dark4 : F.light4;
   return dark ? F.dark5 : F.light5;
 }
 

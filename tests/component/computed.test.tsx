@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/preact';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, within } from '@testing-library/preact';
+import { HintLayer, hint } from '../../src/ui/Computed';
 import { App } from '../../src/ui/App';
 import * as S from '../../src/state/store';
 import { parseText } from '../../src/parse/index';
@@ -22,6 +23,11 @@ function noSpeedTrack() {
 
 beforeEach(() => {
   S.resetForTests();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  hint.value = null;
 });
 
 describe('computed values', () => {
@@ -94,5 +100,30 @@ describe('computed values', () => {
     render(<App Map={NoMap} />);
     const moving = computedButtons(document.querySelector('.stats') as HTMLElement)[1];
     expect(moving.getAttribute('aria-label')).toContain('0.9 mph');
+  });
+});
+
+describe('where an explanation opens', () => {
+  it('keeps it inside the window, on the side of its button with room for it all', () => {
+    // It opened above its button whenever the button was over 140 px down, however tall it was: a long one high on a
+    // short window (a phone on its side) ran off the top. happy-dom lays nothing out: the explanation is given a height.
+    let tall = 300;
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('hint') ? tall : 0;
+    });
+    render(<HintLayer />);
+    const top = () => parseFloat(screen.getByRole('tooltip').style.top);
+    const at = (y: number) => act(() => { hint.value = { id: y, text: 'Why', x: 200, y, bottom: y + 18, pinned: true }; });
+    // Room above: above the button, as before.
+    at(500);
+    expect(top()).toBe(500 - 8 - 300);
+    // Too little room above, enough below: below it.
+    at(200);
+    expect(top()).toBe(200 + 18 + 8);
+    // Room on neither side: from 8 px below the top of the window, as much of it in the window as can be.
+    tall = 500;
+    at(300);
+    expect(top()).toBe(8);
+    expect(screen.getByRole('tooltip').style.visibility).toBe('visible');
   });
 });

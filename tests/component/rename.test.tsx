@@ -209,8 +209,8 @@ describe('where a renamed track shows its names', () => {
   it('names the track by its new name in a notice still showing', () => {
     S.addLoaded([load('central-park-loop-truncated.nmea')]);
     render(<App Map={NoMap} />);
-    expect(screen.getByText(/^central-park-loop-truncated\.nmea loaded with 1 problem/)).toBeTruthy();
+    expect(screen.getByText('A cut-off last line was left out: central-park-loop-truncated.nmea.')).toBeTruthy();
     act(() => S.renameTrack('A', 'Reservoir loop'));
-    expect(screen.getByText(/^Reservoir loop loaded with 1 problem/)).toBeTruthy();
+    expect(screen.getByText('A cut-off last line was left out: Reservoir loop.')).toBeTruthy();
   });
 });

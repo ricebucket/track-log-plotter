@@ -22,6 +22,19 @@ describe('the time zone list', () => {
     expect(zones().at(-1)).toBe('KiritimatiPacific/KiritimatiUTC+14');
   });
 
+  it("lists UTC once, as the app's UTC choice: picked there, it isn't a zone of the list besides the UTC button", () => {
+    // With Local and UTC at the top, the browser's own UTC came again further down; picked, the timeline's header got a
+    // second UTC button, the pressed one.
+    const picked: string[] = [];
+    render(<ZonePicker at={at} value="utc" quick onPick={(z) => picked.push(z)} onClose={() => {}} trigger="#nothing" title="Pick a time zone" />);
+    expect(zones().filter((z) => z!.startsWith('UTC'))).toEqual(['UTCUTC']);
+    fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'utc' } });
+    const utc = within(screen.getByRole('radiogroup', { name: 'Pick a time zone' })).getAllByRole('radio').find((b) => b.textContent!.startsWith('UTC'))!;
+    expect(utc.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(utc);
+    expect(picked).toEqual(['utc']);
+  });
+
   it('shows a zone the browser lists under an old name under its name now, found by either', () => {
     open();
     for (const q of ['calcutta', 'kolkata']) {

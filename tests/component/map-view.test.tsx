@@ -19,7 +19,7 @@ import type { LoadedTrack } from '../../src/model/types';
 import { load, ROOT } from '../helpers/fixtures';
 
 type Feature = { properties: Record<string, unknown> };
-type Layer = { id: string; type: string; layout: Record<string, unknown> };
+type Layer = { id: string; type: string; source?: string; minzoom?: number; layout: Record<string, unknown> };
 type Listener = { type: string; layers: string[] | null; fn: (e: Record<string, unknown>) => void; inside: boolean };
 
 const { FakeMap } = vi.hoisted(() => {
@@ -36,10 +36,12 @@ const { FakeMap } = vi.hoisted(() => {
     /** What each layer draws under the pointer, topmost first: set by each test. */
     under: Record<string, Feature[]> = {};
     queries = 0;
-    canvas = { style: { cursor: '' } };
+    canvas = { style: { cursor: '' }, attrs: {} as Record<string, string>, setAttribute(k: string, v: string) { this.attrs[k] = v; } };
+    /** What the map was made with. */
+    options: Record<string, unknown>;
     /** What isStyleLoaded() says: true once a style has loaded, until the next is set (a test may say otherwise). */
     loaded = false;
-    constructor() { MapStandIn.current = this; }
+    constructor(options: Record<string, unknown>) { this.options = options; MapStandIn.current = this; }
     /** The basemap's style has loaded, with these layers of its own. */
     loadStyle(base: { id: string; type: string; layout?: Record<string, unknown> }[]) {
       this.layers = base.map((l) => ({ ...l, layout: { ...l.layout } }));
@@ -50,7 +52,7 @@ const { FakeMap } = vi.hoisted(() => {
     getStyle() { return { layers: this.layers.map(({ id, type }) => ({ id, type })) }; }
     setStyle(style: unknown) { this.styles.push(style); this.loaded = false; }
     isStyleLoaded() { return this.loaded; }
-    addLayer(l: { id: string; type: string; layout?: Record<string, unknown> }) { this.layers.push({ id: l.id, type: l.type, layout: { ...l.layout } }); }
+    addLayer(l: Omit<Layer, 'layout'> & { layout?: Record<string, unknown> }) { this.layers.push({ id: l.id, type: l.type, source: l.source, minzoom: l.minzoom, layout: { ...l.layout } }); }
     getLayer(id: string) { return this.layers.find((l) => l.id === id); }
     addSource(id: string) { this.data[id] = []; }
     getSource(id: string) { const d = this.data[id]; return d ? { setData: (v: unknown) => { d.push(v); } } : undefined; }
@@ -69,7 +71,9 @@ const { FakeMap } = vi.hoisted(() => {
     setPadding(p: { top: number; right: number; bottom: number; left: number }) { this.padding = p; }
     project() { return { x: 300, y: 300 }; }
     getCanvas() { return this.canvas; }
-    fitBounds() {}
+    /** Every fit asked of the map. */
+    fits: unknown[][] = [];
+    fitBounds(...a: unknown[]) { this.fits.push(a); }
     zoomIn() {}
     zoomOut() {}
     resetNorthPitch() {}
@@ -136,10 +140,10 @@ async function mount(): Promise<InstanceType<typeof FakeMap>> {
   return map;
 }
 
-/** A walk north through Central Park, a fix a second, `eastM` metres to the east of the path. */
-function walk(file: string, eastM = 0, seconds = 300): LoadedTrack {
+/** A walk north through Central Park, a fix a second, `eastM` metres to the east of the path; no fix in the seconds `lost` spans. */
+function walk(file: string, eastM = 0, seconds = 300, lost: [number, number] = [0, 0]): LoadedTrack {
   const t0 = Date.UTC(2026, 5, 14, 13, 0, 0);
-  const pts = Array.from({ length: seconds }, (_, i) =>
+  const pts = Array.from({ length: seconds }, (_, i) => i).filter((i) => i < lost[0] || i >= lost[1]).map((i) =>
     `<trkpt lat="${(40.775 + (i * 1.5) / 111_195).toFixed(7)}" lon="${(-73.969 + eastM / 84_300).toFixed(7)}"><ele>20</ele><time>${new Date(t0 + i * 1000).toISOString()}</time><hdop>1.2</hdop><sat>8</sat></trkpt>`);
   const r = parseText(`<?xml version="1.0"?><gpx version="1.1" creator="Test"><trk><trkseg>${pts.join('')}</trkseg></trk></gpx>`, file);
   if (!r.ok) throw new Error(r.error);
@@ -258,6 +262,64 @@ describe('cursor dots on the map', () => {
     expect(map.data['tlp-log-cursors'][off - 1]).toEqual({ type: 'FeatureCollection', features: [] });
     for (let k = 1; k <= 5; k++) act(() => { S.cursorT.value = c.t[200 + k]; });
     expect(sends('tlp-log-cursors')).toBe(off);
+  });
+});
+
+describe('fitting the tracks and naming the map', () => {
+  it('fits a file read before the map had loaded: it asked for the fit before the map existed', async () => {
+    // MapLibre loads after the first render: a file read before then counted as fitted, and the map stayed where it was.
+    S.addLoaded([load('central-park-loop.nmea')]);
+    const map = await mount();
+    act(() => map.fire('idle'));
+    expect(map.fits).toHaveLength(1);
+  });
+
+  it("names the map for screen readers in the app's language, and again when it changes", async () => {
+    const map = await mount();
+    expect((map.options.locale as Record<string, string>)['Map.Title']).toBe('Map');
+    act(() => { S.lang.value = 'zh'; });
+    expect(map.canvas.attrs['aria-label']).toBe('地图');
+    act(() => { S.lang.value = 'en'; });
+    expect(map.canvas.attrs['aria-label']).toBe('Map');
+  });
+});
+
+describe('the heading arrows', () => {
+  it("run along a gap's dotted line too, drawn as on the track, while both arrows and gaps show", async () => {
+    // A walk north that loses its fix for a minute on the way.
+    S.addLoaded([walk('gap.gpx', 0, 300, [100, 160])]);
+    const arrowsWere = S.showArrows.value, gapsWere = S.showGaps.value;
+    try {
+      act(() => { S.showArrows.value = true; S.showGaps.value = true; });
+      const map = await mount();
+      const layer = (id: string) => map.layers.find((l) => l.id === id);
+      const onGaps = layer('tlp-gap-arrows'), onTracks = layer('tlp-arrows');
+      expect(onGaps).toMatchObject({ type: 'symbol', source: 'tlp-gaps', minzoom: 14 });
+      expect(onTracks).toMatchObject({ type: 'symbol', source: 'tlp-paths', minzoom: 14 });
+      expect(onGaps!.layout).toEqual(onTracks!.layout);
+      expect(onGaps!.layout['symbol-placement']).toBe('line');
+      // Below the track's arrows: MapLibre places the topmost layer's symbols first, so the track's win a place both want.
+      expect(map.layers.indexOf(onGaps!)).toBeLessThan(map.layers.indexOf(onTracks!));
+      // What they follow: the gap's line, from the fix before it to the one after, so they point the way the walk went.
+      const c = S.items.value[0].track.cols;
+      const gaps = () => (map.data['tlp-gaps'].at(-1) as { features: { geometry: { coordinates: number[][] } }[] }).features;
+      expect(gaps().map((g) => g.geometry.coordinates)).toEqual([[[c.lon[99], c.lat[99]], [c.lon[100], c.lat[100]]]]);
+      expect(c.lat[100]).toBeGreaterThan(c.lat[99]);
+      // With the arrows off, none on the tracks or the gaps; gaps off, the arrows have no line there to follow.
+      const visibility = () => [onGaps!.layout.visibility, onTracks!.layout.visibility];
+      expect(visibility()).toEqual(['visible', 'visible']);
+      act(() => { S.showArrows.value = false; });
+      expect(visibility()).toEqual(['none', 'none']);
+      act(() => { S.showArrows.value = true; S.showGaps.value = false; });
+      expect(visibility()).toEqual(['visible', 'visible']);
+      expect(gaps()).toEqual([]);
+      // A new basemap brings the layers back as they were.
+      act(() => { S.showArrows.value = false; S.basemap.value = 'dark'; });
+      act(() => map.loadStyle(BASE));
+      expect([layer('tlp-gap-arrows')!.layout.visibility, layer('tlp-arrows')!.layout.visibility]).toEqual(['none', 'none']);
+    } finally {
+      act(() => { S.showArrows.value = arrowsWere; S.showGaps.value = gapsWere; });
+    }
   });
 });
 
@@ -426,5 +488,113 @@ describe("when the basemap's style can't load", () => {
     act(() => map.loadStyle(BASE));
     expect(map.getLayer('tlp-line')).toBeDefined();
     expect(map.data['tlp-runs']).toHaveLength(1);
+  });
+});
+
+describe('raw data on the map', () => {
+  /** A walk north whose fixes have these times (seconds), fix k at file position k; no time where null. */
+  function timedAt(file: string, ...s: (number | null)[]): LoadedTrack {
+    const t0 = Date.UTC(2026, 5, 14, 13, 0, 0);
+    const pts = s.map((x, k) => `<trkpt lat="${(40.775 + (k * 1.5) / 111_195).toFixed(7)}" lon="-73.9690000">${x === null ? '' : `<time>${new Date(t0 + x * 1000).toISOString()}</time>`}</trkpt>`);
+    const r = parseText(`<?xml version="1.0"?><gpx version="1.1" creator="Test"><trk><trkseg>${pts.join('')}</trkseg></trk></gpx>`, file);
+    if (!r.ok) throw new Error(r.error);
+    return r.track;
+  }
+  const under = { 'tlp-casing': [f('A')], 'tlp-line': [f('A')], 'tlp-casing-sel': [f('A')], 'tlp-line-sel': [f('A')] };
+
+  /** The cursor dots last sent to the map: each one's track and fix. */
+  const dots = (map: InstanceType<typeof FakeMap>) =>
+    (map.data['tlp-cursors'].at(-1) as { features: { properties: { id: string; i: number } }[] }).features.map((x) => [x.properties.id, x.properties.i]);
+
+  it('opens the fix card at the point of a log without times nearest a click, in place of the cursor, and moves it along the line as the pointer drags', async () => {
+    S.addLoaded([walk('a.gpx', 0, 60), timedAt('route.gpx', null, null, null, null)]);
+    S.select('A');
+    const map = await mount();
+    act(() => { S.cursorT.value = S.items.value[0].track.cols.t[30]; });
+    map.under = { 'tlp-casing': [f('B')], 'tlp-line': [f('B')] };
+    const b = S.items.value[1].track;
+    const project = vi.spyOn(map, 'project');
+    act(() => map.fire('click', at(b, 2)));
+    expect(S.selected.value!.id).toBe('B');
+    // No moment for the cursor (it would be NaN): the card goes by the point, whose dot is the only one on the map.
+    expect([S.cursorT.value, S.pickedPoint.value]).toEqual([null, { id: 'B', i: 2 }]);
+    expect(project).toHaveBeenLastCalledWith([b.cols.lon[2], b.cols.lat[2]]);
+    expect(tipXY.value).toEqual({ x: 300, y: 300 });
+    expect(dots(map)).toEqual([['B', 2]]);
+    // Pressed on the line and dragged: the map holds still, and the card's point follows the pointer.
+    let held = false;
+    act(() => map.fire('mousedown', { ...at(b, 1), originalEvent: { button: 0 }, preventDefault: () => { held = true; } }));
+    expect([S.scrubbing.value, held]).toEqual([true, true]);
+    await frame();
+    expect(S.pickedPoint.value).toEqual({ id: 'B', i: 1 });
+    act(() => map.fire('mousemove', at(b, 3)));
+    await frame();
+    expect(S.pickedPoint.value).toEqual({ id: 'B', i: 3 });
+    expect(dots(map)).toEqual([['B', 3]]);
+    act(() => { window.dispatchEvent(new MouseEvent('mouseup')); });
+    expect(S.scrubbing.value).toBe(false);
+    // A click off the tracks closes the card.
+    map.under = {};
+    act(() => map.fire('click', { point: { x: 10, y: 10 } }));
+    expect([S.pickedPoint.value, tipXY.value]).toEqual([null, null]);
+    expect(dots(map)).toEqual([]);
+  });
+
+  it("gives the timeline's moment back the card: a click on a timed track, after a point of a log without times", async () => {
+    S.addLoaded([walk('a.gpx', 0, 60), timedAt('route.gpx', null, null, null, null)]);
+    const map = await mount();
+    const [a, b] = S.items.value.map((x) => x.track);
+    map.under = { 'tlp-casing': [f('B')], 'tlp-line': [f('B')] };
+    act(() => map.fire('click', at(b, 2)));
+    expect(S.pickedPoint.value).toEqual({ id: 'B', i: 2 });
+    map.under = { 'tlp-casing': [f('A')], 'tlp-line': [f('A')] };
+    act(() => map.fire('click', at(a, 40)));
+    expect([S.selected.value!.id, S.cursorT.value, S.pickedPoint.value]).toEqual(['A', a.cols.t[40], null]);
+    expect(dots(map)).toEqual([['A', 40]]);
+  });
+
+  it('on a phone, which has no fix card, only selects a log without times when it is clicked, and the map pans as it is dragged', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((q: string) => ({
+      matches: q === NARROW, media: q, onchange: null, addEventListener: () => {}, removeEventListener: () => {},
+      addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+    }) as unknown as MediaQueryList);
+    S.addLoaded([walk('a.gpx', 0, 60), timedAt('route.gpx', null, null, null, null)]);
+    S.select('A');
+    const map = await mount();
+    map.under = { 'tlp-casing': [f('B')], 'tlp-line': [f('B')] };
+    const b = S.items.value[1].track;
+    act(() => map.fire('click', at(b, 2)));
+    expect([S.selected.value!.id, S.cursorT.value, S.pickedPoint.value]).toEqual(['B', null, null]);
+    let held = false;
+    act(() => map.fire('mousedown', { ...at(b, 1), originalEvent: { button: 0 }, preventDefault: () => { held = true; } }));
+    expect([S.scrubbing.value, held]).toEqual([false, false]);
+  });
+
+  it('puts the fix card at the fix nearest the cursor in time, where fixes are out of order in the file', async () => {
+    // The fix at file position 10 is the latest (30 s); the rest run 0–29 s. A search of the file's times as if in
+    // order put the card at the last fix (29 s).
+    const s = [...Array.from({ length: 10 }, (_, k) => k), 30, ...Array.from({ length: 20 }, (_, k) => 10 + k)];
+    S.addLoaded([timedAt('a.gpx', ...s)]);
+    const map = await mount();
+    map.under = under;
+    const project = vi.spyOn(map, 'project');
+    const a = S.items.value[0].track;
+    act(() => { S.cursorT.value = a.cols.t[10]; });
+    expect(project).toHaveBeenLastCalledWith([a.cols.lon[10], a.cols.lat[10]]);
+  });
+});
+
+describe('the order tracks are drawn in', () => {
+  /** The ids of the tracks in a source's last data, in the order the map draws them (the last on top). */
+  const drawn = (map: InstanceType<typeof FakeMap>, id: string) =>
+    [...new Set((map.data[id].at(-1) as { features: { properties: { id: string } }[] }).features.map((x) => x.properties.id))];
+
+  it('puts the top row of the list on top: the tracks go to the map from the bottom row up', async () => {
+    S.addLoaded([walk('a.gpx'), walk('b.gpx', 30), walk('c.gpx', 60)]);
+    const map = await mount();
+    for (const id of ['tlp-runs', 'tlp-paths']) expect(drawn(map, id), id).toEqual(['C', 'B', 'A']);
+    // Moved to the top, a track is drawn last.
+    act(() => S.moveTrack('C', 0));
+    for (const id of ['tlp-runs', 'tlp-paths']) expect(drawn(map, id), id).toEqual(['B', 'A', 'C']);
   });
 });

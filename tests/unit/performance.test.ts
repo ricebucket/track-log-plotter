@@ -24,6 +24,8 @@ import { loop, walk } from '../helpers/walks';
 import { haversine } from '../../src/derive/geo';
 import type { LoadedTrack } from '../../src/model/types';
 import { bigFusionLog, bigGpxLog, bigNmeaLog, nmeaSentence } from '../helpers/big-logs';
+import { buildExport } from '../../src/export/index';
+import type { KmlLabels } from '../../src/export/kml';
 
 const time = (fn: () => void, reps = 1) => {
   const t0 = performance.now();
@@ -108,6 +110,31 @@ describe('big GPX and NMEA logs', () => {
       expect(ms).toBeLessThan(1000);
     }
   }, 30_000);
+});
+
+describe('exporting a long log', () => {
+  const labels: KmlLabels = {
+    fields: { speed: 'Speed', course: 'Course', hdop: 'HDOP', vdop: 'VDOP', pdop: 'PDOP', hacc: 'H', vacc: 'V', sats: 'Satellites', fix: 'Fix type', geoid: 'Geoid', accel: 'g', hr: 'HR', steps: 'Steps' },
+    fix: () => 'GPS', presses: 'Button presses',
+  };
+
+  it('writes 300,000 fixes (60 MB of NMEA) as GPX and as KMZ in about a second each', async () => {
+    // Pieces gathered as lists and joined once, the file made from bytes, numbers written from whole numbers and the
+    // CRC taken eight bytes at a time: before, these fixes took 1.3 s as GPX and 0.95 s as KMZ (6.4 s and 3.3 s for a
+    // million).
+    const tr = read(daysOfNmea(300_000), 'long.nmea');
+    const o = { name: 'Long', color: '#5f25df', labels };
+    let t0 = performance.now();
+    const gpx = await buildExport(tr, 'gpx', o);
+    const gpxMs = performance.now() - t0;
+    t0 = performance.now();
+    const kmz = await buildExport(tr, 'kmz', o);
+    const kmzMs = performance.now() - t0;
+    console.log(`Export: GPX ${gpxMs.toFixed(0)} ms (${(gpx.size / 1e6).toFixed(0)} MB), KMZ ${kmzMs.toFixed(0)} ms (${(kmz.size / 1e6).toFixed(1)} MB)`);
+    expect(gpx.size).toBeGreaterThan(50e6);
+    expect(gpxMs).toBeLessThan(2500);
+    expect(kmzMs).toBeLessThan(3000);
+  }, 60_000);
 });
 
 describe('combining long logs', () => {

@@ -63,7 +63,9 @@ export function TipLayer() {
       tip.value = { text, x: r.left + r.width / 2, top: r.top, bottom: r.bottom };
     };
     const over = (e: PointerEvent) => {
-      if (e.pointerType === 'touch') return;
+      // No hover text for a finger, nor while a button is held: a drag (of a track's grip, the timeline, the map)
+      // passes over things it isn't pointing at.
+      if (e.pointerType === 'touch' || e.buttons) return;
       const target = e.target as Element;
       if (target === hovered) return;
       const was = hovered?.closest?.(TIPPED) ?? null;

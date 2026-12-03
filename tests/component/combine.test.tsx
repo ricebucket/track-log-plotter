@@ -188,6 +188,41 @@ describe('combining', () => {
     expect(S.comboNotice.value).toMatchObject({ kind: 'zone', ids: ['A', 'B'] });
     act(() => S.toggleTick('C'));
     expect(S.comboNotice.value).toMatchObject({ kind: 'zone', id: 'B', ids: null });
+    // Select all changes the ticks too: the offer was kept, for the tracks ticked before.
+    act(() => { S.toggleTick('C'); S.combineTicked(); });
+    expect(S.comboNotice.value).toMatchObject({ kind: 'zone', ids: ['A', 'B'] });
+    act(() => S.tickAll());
+    expect(S.ticked.value).toEqual(['A', 'B', 'C']);
+    expect(S.comboNotice.value).toMatchObject({ kind: 'zone', id: 'B', ids: null });
+  });
+
+  it("says a source's typical error is unknown on the card when it shares too little time with the others to measure", () => {
+    // Two walks sharing their last and first 10 s: the card gave each the 0.5 m floor, as if measured.
+    S.addLoaded([walkLog({ seed: 2, seconds: 300 }), walkLog({ seed: 3, offsetM: 3, seconds: 300, shiftS: 290 })]);
+    render(<App Map={NoMap} />);
+    tick('A', 'B');
+    fireEvent.click(combineBtn());
+    if (S.comboNotice.value?.kind === 'apart') act(() => { S.confirmApart(); });
+    const logs = within(document.querySelector('.track-row[data-track="C"]') as HTMLElement).getByRole('region', { name: 'Sources' });
+    expect(within(logs).getAllByRole('listitem').map((li) => li.querySelector('.combo-sub')!.textContent)).toEqual([
+      expect.stringMatching(/^counts \d+% · typical error unknown$/), expect.stringMatching(/^counts \d+% · typical error unknown$/),
+    ]);
+  });
+
+  it('drops a notice naming a track that is removed: a track loaded later would take its letter', () => {
+    // Of three, B and C are one recording. With C removed, the next file loaded became C, and the notice named it.
+    S.addLoaded([walkLog({ seed: 9, offsetM: 3, seconds: 299 }), walkLog({ seed: 6 }), walkLog({ seed: 6, drop: [150] })]);
+    act(() => { S.startSelect(); S.toggleTick('A'); S.toggleTick('B'); S.toggleTick('C'); S.combineTicked(); });
+    expect(S.comboNotice.value).toEqual({ kind: 'duplicate', pair: ['B', 'C'] });
+    act(() => { S.endSelect(); S.remove('C'); });
+    expect(S.comboNotice.value).toBeNull();
+    // Logs far apart, held back with "not the same trip?": the same once one of them goes.
+    S.resetForTests();
+    S.addLoaded([walkLog({ seed: 2 }), walkLog({ seed: 3, offsetM: 400, seconds: 299 })]);
+    act(() => { S.startSelect(); S.toggleTick('A'); S.toggleTick('B'); S.combineTicked(); });
+    expect(S.comboNotice.value).toMatchObject({ kind: 'apart', ids: ['A', 'B'] });
+    act(() => S.remove('B'));
+    expect(S.comboNotice.value).toBeNull();
   });
 
   it('names the two tracks that are one recording, when three are ticked', () => {

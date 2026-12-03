@@ -103,15 +103,18 @@ describe('parseNmea', () => {
     expect(p.problems).toEqual([]);
   });
 
-  it('drops fixes that go back in time and impossible jumps', () => {
+  it('keeps fixes that go back in time and far jumps, in the file\'s order, and notes the first', () => {
+    // Both were dropped: the app judged them wrong. Raw data stays as the file has it (the user's rule).
     const near = (k: number) => (4046.08572 + k * 0.001).toFixed(5);
     const lines = [0, 1, 2, 3, 4, 5].map((k) => rmc(`13050${k}.00`, near(k)));
     lines.splice(3, 0, rmc('130501.50', near(1)));
     lines[5] = rmc('130504.00', '4058.00000');
     const p = parseNmea(lines.join('\n') + '\n');
-    expect(p.problems.find((x) => x.kind === 'backwards')).toMatchObject({ count: 1 });
-    expect(p.problems.find((x) => x.kind === 'jump')).toMatchObject({ count: 1 });
-    expect(p.cols.n).toBe(5);
+    expect(p.cols.n).toBe(7);
+    expect([...p.cols.t].map((t) => (t - p.cols.t[0]) / 1000)).toEqual([0, 1, 2, 1.5, 3, 4, 5]);
+    expect(p.notes).toContainEqual({ kind: 'outOfOrder', count: 1, line: 4 });
+    expect(p.cols.lat[5]).toBeCloseTo(40 + 58 / 60, 6);
+    expect(p.problems).toEqual([]);
   });
 
   it('notes satellites-in-view sentences as ignored', () => {
@@ -125,6 +128,96 @@ describe('parseNmea', () => {
     expect(p.problems).toEqual([]);
   });
 
+  it('takes the position from the sentence read last, however RMC and GGA write it', () => {
+    // A GGA position written exactly as RMC's isn't read again: these say what it has to come to.
+    const at = (...lines: string[]) => { const c = parseNmea(lines.join('\n') + '\n').cols; return [c.lat[0], c.lon[0]]; };
+    const deg = (d: number, m: number) => d + m / 60;
+    const fine = gga('130500.00', 1, '09', '0.9', '25.4', '-32.6', '4046.085724', '07358.872416');
+    expect(at(rmc('130500.00'), gga('130500.00'))).toEqual([deg(40, 46.08572), -deg(73, 58.87242)]);
+    // GGA with more digits, after RMC or before it.
+    expect(at(rmc('130500.00'), fine)).toEqual([deg(40, 46.085724), -deg(73, 58.872416)]);
+    expect(at(fine, rmc('130500.00'))).toEqual([deg(40, 46.08572), -deg(73, 58.87242)]);
+    // A GGA without a position leaves RMC's. After a second RMC elsewhere, a GGA as the first RMC wrote it moves it back.
+    expect(at(rmc('130500.00'), gga('130500.00', 1, '09', '0.9', '25.4', '-32.6', '', ''))).toEqual([deg(40, 46.08572), -deg(73, 58.87242)]);
+    expect(at(rmc('130500.00'), rmc('130500.00', '4046.09000'), gga('130500.00'))).toEqual([deg(40, 46.08572), -deg(73, 58.87242)]);
+    // An RMC read again without its stray byte: the GGA after it is compared with the cleaned line.
+    const stray = rmc('130500.00').replace('A,4046', 'A,40\u000046');
+    expect(at(stray, gga('130500.00'))).toEqual([deg(40, 46.08572), -deg(73, 58.87242)]);
+    expect(at(stray, gga('130500.00', 1, '09', '0.9', '25.4', '-32.6', '4046.08573'))).toEqual([deg(40, 46.08573), -deg(73, 58.87242)]);
+  });
+
+  describe('GNS, the fix of receivers using several satellite systems', () => {
+    // NMEA 4.10's layout: mode letters (one per system), satellites, HDOP, altitude, geoid, then the age and station
+    // of corrections, and a navigational status (V: "none given", as receivers write it).
+    const gns = (tod: string, mode = 'AA', sats = '14', hdop = '0.8', alt = '25.4', lat = '4046.08572', lon = '07358.87242', talker = 'GN') =>
+      s(`${talker}GNS,${tod},${lat},N,${lon},W,${mode},${sats},${hdop},${alt},-32.6,,,V`);
+    const read = (...lines: string[]) => parseNmea(lines.join('\n') + '\n');
+
+    it('reads elevation, HDOP, satellites, the geoid and the fix type from it, as from GGA', () => {
+      const p = read(rmc('130500.00'), gns('130500.00'));
+      expect(p.cols.n).toBe(1);
+      expect(p.cols.ele[0]).toBeCloseTo(25.4);
+      expect(p.cols.geoid[0]).toBeCloseTo(-32.6);
+      expect(p.cols.hdop[0]).toBeCloseTo(0.8);
+      expect(p.cols.sats[0]).toBe(14);
+      expect([...p.cols.fixq]).toEqual([1]);
+      expect(p.fields).toEqual(expect.arrayContaining(['ele', 'hdop', 'sats', 'fix', 'geoid']));
+      expect(p.problems).toEqual([]);
+      // Without RMC or GGA, a log of GNS alone opens, as one of GGA alone does: positions without a date.
+      const alone = read(gns('130500.00'), gns('130501.00', 'AA', '14', '0.8', '25.4', '4046.08600'));
+      expect(alone.cols.n).toBe(2);
+      expect(alone.cols.lat[1]).toBeCloseTo(40 + 46.086 / 60, 7);
+      expect(alone.cols.lon[1]).toBeCloseTo(-(73 + 58.87242 / 60), 7);
+      expect(alone.notes).toContainEqual({ kind: 'noDate' });
+      // Positions without a time: a log without times, kept in the file's order, as for GGA; no fix is no log.
+      const timeless = read(gns(''), gns('', 'AA', '14', '0.8', '25.4', '4046.08600'));
+      expect([timeless.cols.n, timeless.timeless, timeless.problems]).toEqual([2, true, []]);
+      expect(timeless.notes).toContainEqual({ kind: 'noTimes' });
+      expect(timeless.fields).not.toContain('time');
+      expect(read(gns('', 'NN')).problems).toEqual([{ kind: 'noFixes' }]);
+    });
+
+    it('takes the fix type from its mode letters', () => {
+      const types = (...modes: string[]) => [...read(...modes.map((m, i) => gns(`1305${String(i).padStart(2, '0')}.00`, m))).cols.fixq];
+      // A GPS fix in any system (A); corrected in any (D, P, or RTK: R, F); estimated (E), entered by hand (M) or
+      // simulated (S), labelled as the file says.
+      expect(types('AA', 'AN', 'NA', 'A', 'DA', 'AD', 'NR', 'FA', 'PN', 'EN', 'E', 'M', 'S')).toEqual([1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 4, 5]);
+      // No system with a fix: none, noted as void.
+      const none = read(gns('130500.00', 'NN'), gns('130501.00'));
+      expect(none.cols.n).toBe(1);
+      expect(none.notes).toContainEqual({ kind: 'void', count: 1 });
+    });
+
+    it('reads the combined fix, not the ones of each system', () => {
+      // After the combined fix (talker GN), receivers may write one for each system, giving only its satellites.
+      const perSystem = [s('GPGNS,130500.00,,,,,,08,,,,,,V'), s('GLGNS,130500.00,,,,,,06,,,,,,V')];
+      for (const lines of [[gns('130500.00'), ...perSystem], [...perSystem, gns('130500.00')]]) {
+        const p = read(...lines);
+        expect(p.cols.n).toBe(1);
+        expect(p.cols.sats[0]).toBe(14);
+        expect(p.notes.find((n) => n.kind === 'void')).toBeUndefined();
+      }
+      // One system's own fix, with a position, doesn't replace the combined one, written before it or after.
+      const gpsOnly = gns('130500.00', 'A', '08', '1.2', '27.0', '4046.08700', '07358.87300', 'GP');
+      for (const lines of [[gns('130500.00'), gpsOnly], [gpsOnly, gns('130500.00')]]) {
+        const c = read(...lines).cols;
+        expect(c.lat[0]).toBe(40 + 46.08572 / 60);
+        expect(c.sats[0]).toBe(14);
+        expect(c.ele[0]).toBeCloseTo(25.4);
+      }
+    });
+
+    it('reads GGA, not GNS, where a receiver writes both', () => {
+      const both = [gga('130500.00', 1, '09', '0.9', '25.4'), gns('130500.00', 'DA', '14', '0.8', '26.0')];
+      for (const lines of [both, both.toReversed()]) {
+        const c = read(...lines).cols;
+        expect([c.sats[0], c.fixq[0]]).toEqual([9, 1]);
+        expect(c.hdop[0]).toBeCloseTo(0.9);
+        expect(c.ele[0]).toBeCloseTo(25.4);
+      }
+    });
+  });
+
   describe('fixtures', () => {
     it('reads the synthetic Central Park log cleanly', () => {
       const p = parseNmea(fixture('central-park-loop.nmea'));
@@ -136,7 +229,9 @@ describe('parseNmea', () => {
     it('reports every kind of damage in damaged.nmea', () => {
       const p = parseNmea(fixture('damaged.nmea'));
       const kinds = p.problems.map((x) => x.kind).sort();
-      expect(kinds).toEqual(['backwards', 'checksum', 'garbage', 'glued', 'jump', 'truncated']);
+      expect(kinds).toEqual(['checksum', 'garbage', 'glued', 'truncated']);
+      // Its fix that goes back in time is kept, in the file's order (and so is its far jump).
+      expect(p.notes.find((x) => x.kind === 'outOfOrder')).toMatchObject({ count: 1 });
       expect(p.cols.n).toBeGreaterThan(100);
     });
 

@@ -29,9 +29,16 @@ function readPrefs(): { [K in keyof Prefs]?: unknown } {
   } catch { return {}; }
 }
 const saved = readPrefs();
-const narrow = typeof matchMedia === 'function' && matchMedia('(max-width: 720px)').matches;
+/**
+ * A phone either way up (on its side it is short, though it may be wider than the phone layout): the list and the
+ * timeline both start minimized, so the map has the screen, whatever was open on an earlier visit. Neither is
+ * remembered there, nor overwrites what a larger window remembers.
+ */
+const phone = typeof matchMedia === 'function' && matchMedia('(max-width: 720px), (max-height: 480px)').matches;
 /** A saved switch, or its default when what's saved isn't true or false (the text "false" is truthy). */
 const flag = (v: unknown, otherwise: boolean): boolean => (typeof v === 'boolean' ? v : otherwise);
+/** A saved switch as it was, or nothing. */
+const kept = (v: unknown): boolean | undefined => (typeof v === 'boolean' ? v : undefined);
 const isZone = (z: unknown): z is ZoneSel => typeof z === 'string' && isValidZone(z);
 
 export const lang = signal<Lang>(initialLang(
@@ -42,17 +49,20 @@ export const lang = signal<Lang>(initialLang(
 export const locale = computed(() => LOCALE[lang.value]);
 /** Translate; reading it inside a component re-renders that component when the language changes. */
 export const t = (key: string, params?: Params) => translate(lang.value, key, params);
+/** Sentences run together as the language writes them: after a space in English, straight on after 。 in Chinese. */
+export const sentences = (...parts: string[]) => parts.join(t('sentence.sep'));
 
 export const basemap = signal<BasemapId>(BASEMAP_IDS.includes(saved.basemap as BasemapId) ? saved.basemap as BasemapId : 'light');
 export const dim = signal(typeof saved.dim === 'number' ? Math.min(0.7, Math.max(0, saved.dim)) : 0);
-export const zone = signal<ZoneSel>(isZone(saved.zone) ? saved.zone : 'local');
-const isNamedZone = (z: unknown): z is ZoneSel => isZone(z) && z !== 'local' && z !== 'utc';
+// The list's own "UTC", saved before it was taken as the UTC choice, is that choice.
+export const zone = signal<ZoneSel>(saved.zone === 'UTC' ? 'utc' : isZone(saved.zone) ? saved.zone : 'local');
+const isNamedZone = (z: unknown): z is ZoneSel => isZone(z) && z !== 'local' && z !== 'utc' && z !== 'UTC';
 /** The last zone picked from the list (not Local or UTC): its button keeps showing it. */
 export const lastZone = signal<ZoneSel | null>(isNamedZone(saved.zone) ? saved.zone : isNamedZone(saved.lastZone) ? saved.lastZone : null);
 effect(() => { const z = zone.value; if (isNamedZone(z)) lastZone.value = z; });
 export const units = signal<Units>(saved.units === 'imperial' ? 'imperial' : 'metric');
-export const panelMin = signal(flag(saved.panelMin, false));
-export const timelineMin = signal(flag(saved.timelineMin, narrow));
+export const panelMin = signal(phone || flag(saved.panelMin, false));
+export const timelineMin = signal(phone || flag(saved.timelineMin, false));
 export const showArrows = signal(flag(saved.arrows, true));
 export const showFixes = signal(flag(saved.fixes, false));
 export const showGaps = signal(flag(saved.gaps, true));
@@ -62,7 +72,7 @@ export const showHaloGraph = signal(flag(saved.haloGraph, false));
 effect(() => {
   const p: Prefs = {
     lang: lang.value, basemap: basemap.value, dim: dim.value, zone: zone.value, lastZone: lastZone.value ?? undefined, units: units.value,
-    panelMin: panelMin.value, timelineMin: timelineMin.value, arrows: showArrows.value, fixes: showFixes.value, gaps: showGaps.value, haloGraph: showHaloGraph.value,
+    panelMin: phone ? kept(saved.panelMin) : panelMin.value, timelineMin: phone ? kept(saved.timelineMin) : timelineMin.value, arrows: showArrows.value, fixes: showFixes.value, gaps: showGaps.value, haloGraph: showHaloGraph.value,
   };
   try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { /* private mode: nothing to remember */ }
   if (typeof document !== 'undefined') {
@@ -77,6 +87,10 @@ effect(() => {
 export const items = signal<TrackItem[]>([]);
 export const selectedId = signal<string | null>(null);
 export const visible = computed(() => items.value.filter((x) => x.vis));
+/** The shown tracks with times: a log without times is drawn on the map, but has no place on the timeline. */
+export const timedVisible = computed(() => visible.value.filter((x) => !x.track.timeless));
+/** The shown tracks in the order the map draws them: from the bottom row up, so the top row is drawn on top. */
+export const drawOrder = computed(() => visible.value.toReversed());
 export const single = computed(() => visible.value.length === 1);
 export const selected = computed(() => items.value.find((x) => x.id === selectedId.value) ?? items.value[0] ?? null);
 /**
@@ -87,7 +101,7 @@ export const selectedLetter = computed(() => selected.value?.id ?? null);
 export const dark = computed(() => isDarkBasemap(basemap.value));
 
 /** Offsets that line the visible tracks up on the timeline (see alignOffsets). */
-export const offsets = computed(() => alignOffsets(visible.value, selected.value?.id ?? ''));
+export const offsets = computed(() => alignOffsets(timedVisible.value, selected.value?.id ?? ''));
 
 /**
  * Scales per measure, in the chosen units. Speed and elevation steps come from
@@ -108,9 +122,13 @@ export const scales = computed(() => {
     ele: buildScale('ele', all, ef),
     grade: buildScale('grade', all),
     hdop: buildScale('hdop', all),
+    hacc: buildScale('hacc', all, ef),
+    vacc: buildScale('vacc', all, ef),
     sats: buildScale('sats', all),
     accel: buildScale('accel', all),
     fix: buildScale('fix', all),
+    hr: buildScale('hr', all),
+    steps: buildScale('steps', all),
   } satisfies Record<MeasureKey, Scale>;
   lastScales = { key, value };
   return value;
@@ -155,6 +173,32 @@ export const cursorItem = computed<TrackItem | null>(() => {
   return visible.value.find((it) => hasFixNear(it.track, trackTime(it.id, ct))) ?? sel;
 });
 
+/**
+ * A point picked on the map in a log without times, by its place in the file. Such a log has no moment for the
+ * cursor, so its fix card goes by the point clicked instead. A moment set on the timeline, another track selected,
+ * or the card closed, takes it away: one fix card at a time.
+ */
+export const pickedPoint = signal<{ id: string; i: number } | null>(null);
+
+/** The picked point's track and fix, while that track is the selected one and shown. */
+export const pickedFix = computed<{ item: TrackItem; i: number } | null>(() => {
+  const p = pickedPoint.value, sel = selected.value;
+  return p && sel?.vis && sel.id === p.id && p.i < sel.track.cols.n ? { item: sel, i: p.i } : null;
+});
+
+// A moment on the timeline, however it was set (a click, a key, playback), takes the place of a picked point; and
+// the point goes with its track's selection, however that moves (another track clicked or opened, the track removed).
+effect(() => { if (cursorT.value !== null && pickedPoint.peek()) pickedPoint.value = null; });
+effect(() => { const id = selected.value?.id, p = pickedPoint.peek(); if (p && p.id !== id) pickedPoint.value = null; });
+
+/** Opens the fix card at point i (its place in the file) of a log without times, in place of the cursor's moment. */
+export function pickPoint(id: string, i: number) {
+  batch(() => {
+    cursorT.value = null;
+    pickedPoint.value = { id, i };
+  });
+}
+
 // ---------- panels, menus and notices ----------
 
 export type Page = { kind: 'tracks' } | { kind: 'details'; id: string };
@@ -176,11 +220,36 @@ export const limitNotice = signal<string | null>(null);
 export interface LoadNotice { id: string; file: string; problems: number }
 export const loadNotice = signal<LoadNotice | null>(null);
 export const loadErrors = signal<{ file: string; error: string }[]>([]);
+
+/** What a log can lose as it's read: each kind gets one message, naming the files (the user's rule). */
+export const DROP_KINDS = ['timeless', 'void', 'badPosition', 'nullIsland', 'held', 'checksum', 'truncated', 'badRows', 'badXml', 'unclosed', 'eleZero'] as const;
+export type DropKind = (typeof DROP_KINDS)[number];
+/** One message per kind of points left out: each file and how many (null where a count doesn't apply). */
+export interface DropNotice { kind: DropKind; files: { id: string; file: string; n: number | null }[] }
+export const dropNotices = signal<DropNotice[]>([]);
+
+/** What a log lost as it was read, by kind (null: a count doesn't apply), from its reader's notes and problems. */
+export function dropsOf(track: LoadedTrack): [DropKind, number | null][] {
+  const out: [DropKind, number | null][] = [];
+  for (const n of track.notes) {
+    if (n.kind === 'void' || n.kind === 'badPosition' || n.kind === 'nullIsland' || n.kind === 'timeless') out.push([n.kind, n.count]);
+    else if (n.kind === 'repeatsDropped') out.push(['held', n.count]);
+    else if (n.kind === 'eleZero') out.push(['eleZero', null]);
+  }
+  for (const p of track.problems) {
+    if (p.kind === 'checksum' || p.kind === 'badRows') out.push([p.kind, p.count]);
+    else if (p.kind === 'truncated' || p.kind === 'badXml' || p.kind === 'unclosed') out.push([p.kind, null]);
+  }
+  return out;
+}
+
+/** Problems that lose nothing (bytes taken out, sentences split, lines without a sentence): the load notice tells of these. */
+const UNLOSSY = new Set(['glued', 'garbage', 'noSentence']);
 export const skippedCount = signal(0);
 export const loadingCount = signal(0);
 /**
- * How far the sample logs have come while they load, from 0 to 1, or null: their bytes take it to 0.9 as they arrive,
- * and reading them the rest of the way.
+ * How far the sample logs have come while they load, from 0 to 0.9, or null: their bytes take it to 0.9 as they
+ * arrive; it stands there while they're read, and goes once they're open.
  */
 export const sampleProgress = signal<number | null>(null);
 
@@ -190,8 +259,9 @@ export const selecting = signal(false);
 export const ticked = signal<string[]>([]);
 /** What pressing Combine ran into, shown as a notice: a time zone to check, the same recording twice, logs that may not be one trip. */
 export type ComboNotice =
-  /** ids: the tracks ticked, while they share some time as they are: "Combine anyway" combines them. */
-  | { kind: 'zone'; id: string; file: string; ids: string[] | null }
+  /** ids: the tracks ticked, while each shares time with another as they are: "Combine anyway" combines them.
+   * none: they don't (worded so). */
+  | { kind: 'zone'; id: string; file: string; ids: string[] | null; none: boolean }
   /** pair: of three tracks ticked, the two that are one recording. */
   | { kind: 'duplicate'; pair: [string, string] | null }
   | { kind: 'apart'; track: ComboTrack; ids: string[] }
@@ -218,8 +288,20 @@ export function addLoaded(loaded: LoadedTrack[]) {
       select(r.added[0]);
       reveal.value = r.added[0];
       if (page.value.kind === 'details') page.value = { kind: 'tracks' };
-      const withProblems = r.added.map((id) => r.items.find((x) => x.id === id)!).find((x) => x.track.problems.length > 0);
-      loadNotice.value = withProblems ? { id: withProblems.id, file: withProblems.track.file, problems: withProblems.track.problems.length } : null;
+      const added = r.added.map((id) => r.items.find((x) => x.id === id)!);
+      // Points left out, one message per kind across the files; problems that lose nothing, the load notice.
+      const unlossy = (x: TrackItem) => x.track.problems.filter((p) => UNLOSSY.has(p.kind)).length;
+      const withProblems = added.find((x) => unlossy(x) > 0);
+      loadNotice.value = withProblems ? { id: withProblems.id, file: withProblems.track.file, problems: unlossy(withProblems) } : null;
+      const drops = dropNotices.value.map((d) => ({ ...d, files: [...d.files] }));
+      for (const x of added) {
+        for (const [kind, n] of dropsOf(x.track)) {
+          let d = drops.find((y) => y.kind === kind);
+          if (!d) drops.push(d = { kind, files: [] });
+          d.files.push({ id: x.id, file: x.track.file, n });
+        }
+      }
+      dropNotices.value = drops.sort((a, b) => DROP_KINDS.indexOf(a.kind) - DROP_KINDS.indexOf(b.kind));
       fitRequest.value++;
       cursorT.value = null;
     }
@@ -227,8 +309,18 @@ export function addLoaded(loaded: LoadedTrack[]) {
   });
 }
 
+/** Bumped each time the user opens files of their own: the sample logs, if still on their way, are then left out. */
+let ownOpens = 0;
+
 export async function openFiles(files: File[]) {
   if (!files.length) return;
+  ownOpens++;
+  await readFiles(files);
+}
+
+async function readFiles(files: File[]) {
+  // A new load replaces the last one's errors and messages; loads that overlap keep each other's.
+  if (!loadingCount.value) { loadErrors.value = []; dropNotices.value = []; }
   loadingCount.value += files.length;
   let results: ParseResult[] = [];
   try {
@@ -238,7 +330,8 @@ export async function openFiles(files: File[]) {
     loadingCount.value -= files.length;
   }
   const ok = results.flatMap((r) => (r.ok ? [r.track] : []));
-  loadErrors.value = results.flatMap((r) => (r.ok ? [] : [{ file: r.file, error: r.error }]));
+  const errors = results.flatMap((r) => (r.ok ? [] : [{ file: r.file, error: r.error }]));
+  if (errors.length) loadErrors.value = [...loadErrors.value, ...errors];
   addLoaded(ok);
 }
 
@@ -275,6 +368,7 @@ async function readBody(res: Response, came: (bytes: number) => void): Promise<B
  */
 export async function loadSample(base = import.meta.env.BASE_URL) {
   // The start screen holds its buttons from the first click, and shows a bar filling as the logs come in.
+  const opens = ownOpens;
   loadingCount.value += SAMPLES.length;
   const total = SAMPLES.reduce((n, x) => n + x.bytes, 0);
   let arrived = 0;
@@ -295,9 +389,11 @@ export async function loadSample(base = import.meta.env.BASE_URL) {
     } finally {
       loadingCount.value -= SAMPLES.length;
     }
+    // Files of the user's own, dropped meanwhile, have taken the start screen's place: the samples would only crowd them.
+    if (ownOpens !== opens) return;
     const files = got.filter((f): f is File => f !== null);
     const failed = SAMPLES.filter((_, k) => !got[k]).map(({ name }) => ({ file: name, error: 'unreadable' as const }));
-    if (files.length) await openFiles(files);
+    if (files.length) await readFiles(files);
     if (failed.length) loadErrors.value = files.length ? [...failed, ...loadErrors.value] : failed;
   } finally {
     sampleProgress.value = null;
@@ -372,11 +468,40 @@ export function applyAll(id: string) {
   items.value = applyToAll(items.value, id);
 }
 
-/** Drops the notices about tracks that are gone: their buttons would open nothing, or another track given the same letter. */
+/**
+ * Drops the notices about tracks that are gone: their buttons would open nothing, and their letters would name
+ * another track given the same letter later.
+ */
 function forgetNotices(gone: readonly string[]) {
   if (loadNotice.value && gone.includes(loadNotice.value.id)) loadNotice.value = null;
-  const c = comboNotice.value;
-  if (c?.kind === 'zone' && (gone.includes(c.id) || c.ids?.some((id) => gone.includes(id)))) comboNotice.value = null;
+  if (dropNotices.value.some((d) => d.files.some((f) => gone.includes(f.id)))) {
+    dropNotices.value = dropNotices.value.map((d) => ({ ...d, files: d.files.filter((f) => !gone.includes(f.id)) })).filter((d) => d.files.length);
+  }
+  const c = comboNotice.value, isGone = (id: string) => gone.includes(id);
+  if ((c?.kind === 'zone' && (isGone(c.id) || c.ids?.some(isGone))) || (c?.kind === 'duplicate' && c.pair?.some(isGone)) || (c?.kind === 'apart' && c.ids.some(isGone))) {
+    comboNotice.value = null;
+  }
+}
+
+/** A file being exported: its name and how far it has come (0 to 1); shown once it has taken a while, or failed. */
+export interface ExportJob { file: string; done: number; shown: boolean; failed?: boolean }
+export const exportJob = signal<ExportJob | null>(null);
+
+/** What moving a track last said, for a screen reader: "Track B moved to place 1 of 3." */
+export const reorderNote = signal('');
+
+/** Moves a track to place `to` in the list (0 is the top row, which the map draws on top of the others). */
+export function moveTrack(id: string, to: number) {
+  const list = items.value;
+  const from = list.findIndex((x) => x.id === id);
+  const k = Math.max(0, Math.min(list.length - 1, to));
+  if (from < 0 || k === from) return;
+  const next = list.slice();
+  next.splice(k, 0, ...next.splice(from, 1));
+  batch(() => {
+    items.value = next;
+    reorderNote.value = t('reorder.moved', { id, place: k + 1, n: next.length });
+  });
 }
 
 export function remove(id: string) {
@@ -404,6 +529,7 @@ export function endSelect() {
   batch(() => {
     selecting.value = false;
     ticked.value = [];
+    reorderNote.value = '';
     const c = comboNotice.value;
     if (c?.kind === 'apart') comboNotice.value = null;
     // Still worth checking, but nothing is ticked to combine anyway.
@@ -412,18 +538,22 @@ export function endSelect() {
 }
 
 export function toggleTick(id: string) {
+  setTicks(ticked.value.includes(id) ? ticked.value.filter((x) => x !== id) : [...ticked.value, id]);
+}
+
+/** Ticks every track, or none when all are ticked already. */
+export function tickAll() {
+  setTicks(ticked.value.length === items.value.length ? [] : items.value.map((x) => x.id));
+}
+
+function setTicks(ids: string[]) {
   batch(() => {
-    ticked.value = ticked.value.includes(id) ? ticked.value.filter((x) => x !== id) : [...ticked.value, id];
+    ticked.value = ids;
     // What Combine ran into was about the tracks ticked before: the time zone is still worth checking.
     const c = comboNotice.value;
     if (c?.kind === 'apart') comboNotice.value = null;
     else if (c?.kind === 'zone' && c.ids) comboNotice.value = { ...c, ids: null };
   });
-}
-
-/** Ticks every track, or none when all are ticked already. */
-export function tickAll() {
-  ticked.value = ticked.value.length === items.value.length ? [] : items.value.map((x) => x.id);
 }
 
 /** Removes the ticked tracks (the list empties back to the start screen) and leaves select mode. */
@@ -444,11 +574,12 @@ export function removeTicked() {
  * Why Combine can't act on the ticked tracks, from the checks that need no
  * pass through the fixes, or null when it can be pressed.
  */
-export function combineBlock(ids: readonly string[]): 'few' | 'many' | 'combined' | 'noOverlap' | null {
+export function combineBlock(ids: readonly string[]): 'few' | 'many' | 'combined' | 'timeless' | 'noOverlap' | null {
   if (ids.length < 2) return 'few';
   if (ids.length > MAX_LOGS) return 'many';
   const tracks = ids.map((id) => items.value.find((x) => x.id === id)?.track).filter((x): x is LoadedTrack => !!x);
   if (tracks.some(isCombined)) return 'combined';
+  if (tracks.some((x) => x.timeless)) return 'timeless';
   const c = checkCombine(tracks);
   return !c.ok && c.reason === 'noOverlap' ? 'noOverlap' : null;
 }
@@ -486,7 +617,7 @@ function combineIds(ids: string[], zoneChecked: boolean): string | null {
   // Of three tracks, the two that are one recording.
   const pair = (a: number, b: number): [string, string] | null => (its.length > 2 ? [its[a].id, its[b].id] : null);
   if (!c.ok) {
-    if (c.reason === 'zone') comboNotice.value = { kind: 'zone', id: its[c.log].id, file: its[c.log].track.file, ids: c.overlap ? [...ids] : null };
+    if (c.reason === 'zone') comboNotice.value = { kind: 'zone', id: its[c.log].id, file: its[c.log].track.file, ids: c.overlap ? [...ids] : null, none: !c.overlap };
     else if (c.reason === 'duplicate') comboNotice.value = { kind: 'duplicate', pair: pair(c.a, c.b) };
     return null;
   }
@@ -625,9 +756,12 @@ export function setSpeedUnit(id: string, unit: SpeedUnit) {
   items.value = replaceTrack(items.value, id, track);
 }
 
-/** Removes the cursor, which closes the fix card on the map. */
+/** Removes the cursor, or the picked point, which closes the fix card on the map. */
 export function clearCursor() {
-  cursorT.value = null;
+  batch(() => {
+    cursorT.value = null;
+    pickedPoint.value = null;
+  });
 }
 
 /** Removes every loaded track, back to the start screen. */
@@ -645,8 +779,10 @@ export function clearAll() {
     limitNotice.value = null;
     loadNotice.value = null;
     loadErrors.value = [];
+    dropNotices.value = [];
     skippedCount.value = 0;
     cursorT.value = null;
+    pickedPoint.value = null;
     selecting.value = false;
     ticked.value = [];
     comboNotice.value = null;
@@ -674,12 +810,16 @@ export function resetForTests() {
     limitNotice.value = null;
     loadNotice.value = null;
     loadErrors.value = [];
+    dropNotices.value = [];
     sampleProgress.value = null;
     skippedCount.value = 0;
     cursorT.value = null;
+    pickedPoint.value = null;
     selecting.value = false;
     ticked.value = [];
     comboNotice.value = null;
+    reorderNote.value = '';
+    exportJob.value = null;
     panelMin.value = false;
     timelineMin.value = false;
     lang.value = 'en';

@@ -5,6 +5,7 @@ import { initialLang, LANGS, LOCALE, MESSAGES, placeholders, translate, type Lan
 import { MEASURES, type FieldKey, type Note, type ParseResult, type Problem, type SpeedUnit } from '../../src/model/types';
 import { BASEMAP_IDS } from '../../src/map/basemaps';
 import type { Units } from '../../src/format';
+import type { ExportKind } from '../../src/export/index';
 import type { scaleBar } from '../../src/ui/scaleBar';
 import { ROOT } from '../helpers/fixtures';
 import * as S from '../../src/state/store';
@@ -21,18 +22,20 @@ const every = <K extends string>(values: Record<K, true>) => Object.keys(values)
  * from the values it's built from, so a key nothing builds counts as unused.
  */
 function builtKeys(): Set<string> {
-  const problems = every<Problem['kind']>({ truncated: true, checksum: true, glued: true, garbage: true, badRows: true, backwards: true, jump: true, unclosed: true, badXml: true, noFixes: true });
+  const problems = every<Problem['kind']>({ truncated: true, checksum: true, glued: true, garbage: true, noSentence: true, badRows: true, unclosed: true, badXml: true, noFixes: true });
   const notes = every<Note['kind']>({
-    speedUnit: true, speedDerived: true, hdopRelative: true, ignored: true, void: true, timeless: true, duplicates: true, noZone: true,
-    noDate: true, midnight: true, timelessWaypoints: true, gaps: true, eleZero: true, zeroSats: true, route: true, motion: true, repeatsDropped: true,
+    speedUnit: true, speedDerived: true, speedPartial: true, hdopRelative: true, ignored: true, void: true, badPosition: true, nullIsland: true,
+    timeless: true, noTimes: true, outOfOrder: true, sameTime: true, noZone: true,
+    noDate: true, midnight: true, gaps: true, eleZero: true, zeroSats: true, route: true, motion: true, repeatsDropped: true,
   });
-  const fields = every<FieldKey>({ time: true, position: true, ele: true, speed: true, course: true, hdop: true, vdop: true, pdop: true, sats: true, fix: true, geoid: true, accel: true, flags: true });
+  const fields = every<FieldKey>({ time: true, position: true, ele: true, speed: true, course: true, hdop: true, vdop: true, pdop: true, sats: true, fix: true, geoid: true, accel: true, hr: true, steps: true, hacc: true, vacc: true, flags: true });
   // The extension fields a file can have that the app doesn't use, named in the "Not used" note (gpx.ts, nmea.ts).
-  const unused = ['satsInView', 'heartRate', 'cadence', 'temperature', 'power', 'depth', 'distance'];
+  const unused = ['satsInView', 'cadence', 'temperature', 'power', 'depth', 'distance'];
   const speedUnits = every<SpeedUnit>({ ms: true, kmh: true, knots: true, mph: true });
   const scaleUnits = every<ReturnType<typeof scaleBar>['unit']>({ m: true, km: true, ft: true, mi: true });
-  const errors = every<Extract<ParseResult, { ok: false }>['error']>({ unknownFormat: true, empty: true, noTimes: true, tooBig: true, unreadable: true });
+  const errors = every<Extract<ParseResult, { ok: false }>['error']>({ unknownFormat: true, empty: true, tooBig: true, unreadable: true });
   const units = every<Units>({ metric: true, imperial: true });
+  const exports = every<ExportKind>({ gpx: true, kmz: true });
   return new Set([
     ...[...MEASURES, 'none'].map((k) => `measure.${k}`), ...MEASURES.map((k) => `measure.${k}.long`),
     ...[...MEASURES, 'hdopRelative'].map((k) => `halo.hint.${k}`),
@@ -43,6 +46,10 @@ function builtKeys(): Set<string> {
     ...[...speedUnits, ...scaleUnits].map((k) => `unit.${k}`),
     ...errors.map((k) => `toast.error.${k}`),
     ...units.map((k) => `settings.${k}`),
+    // One message for each kind of points left out as a log is read (Toasts.tsx).
+    ...S.DROP_KINDS.map((k) => `drop.${k}`),
+    // The formats in the Export menu (Export.tsx).
+    ...exports.map((k) => `export.${k}`),
   ]);
 }
 
@@ -87,8 +94,8 @@ describe('translations', () => {
     expect(translate('en', 'problem.badRows.title', { n: 4 })).toBe('4 rows skipped');
     expect(translate('zh', 'problem.badRows.title', { n: 4 })).toBe('4 行已跳过');
     expect(translate('zh', 'problem.badRows.body', { line: 3 })).toBe('从第 3 行开始，字段数量不对的行已跳过。');
-    expect(translate('en', 'note.timeless', { n: 1 })).toBe('1 fix without a time was skipped.');
-    expect(translate('zh', 'note.timeless', { n: 3 })).toBe('跳过了 3 个没有时间的定位点。');
+    expect(translate('en', 'note.timeless', { n: 1 })).toBe("1 point without a time was left out: the log's other points have times.");
+    expect(translate('zh', 'note.timeless', { n: 3 })).toBe('略去了 3 个没有时间的点：这份记录的其他点都有时间。');
   });
 
   it('counts the fixes with 0 satellites and the ones that repeat a position, each with its own plural', () => {
@@ -105,31 +112,31 @@ describe('translations', () => {
   });
 
   it('words a reading problem for one and for several', () => {
-    const body = (lang: Lang, kind: 'checksum' | 'backwards' | 'jump', count: number) => { S.lang.value = lang; return problemBody({ kind, count, line: 7 }); };
+    const body = (lang: Lang, kind: 'checksum' | 'badRows', count: number) => { S.lang.value = lang; return problemBody({ kind, count, line: 7 }); };
     expect(body('en', 'checksum', 1)).toBe("At line 7. It was skipped, since its numbers can't be trusted.");
     expect(body('en', 'checksum', 3)).toBe("Starting at line 7. They were skipped, since their numbers can't be trusted.");
-    expect(body('en', 'backwards', 1)).toBe('At line 7. It was left out, so the track only moves forward in time.');
-    expect(body('en', 'backwards', 3)).toBe('Starting at line 7. They were left out, so the track only moves forward in time.');
-    expect(body('en', 'jump', 1)).toBe('At line 7, a fix sits farther from its neighbors than anything could travel. It was left out.');
-    expect(body('en', 'jump', 3)).toBe('Starting at line 7, fixes sit farther from their neighbors than anything could travel. They were left out.');
+    // Kept fixes say where the first one is, for one and for several.
+    const note = (lang: Lang, count: number) => { S.lang.value = lang; return noteText({ kind: 'outOfOrder', count, line: 7 }); };
+    expect(note('en', 1)).toBe("At line 7, 1 fix is earlier than the fix before it. It's kept, in the file's order.");
+    expect(note('en', 3)).toBe("Starting at line 7, 3 fixes are earlier than the fix before them. They're kept, in the file's order.");
     // Chinese has one form, worded to fit any count.
     expect(body('zh', 'checksum', 1)).toBe('从第 7 行开始。这类语句的数值不可信，已跳过。');
-    expect(body('zh', 'jump', 3)).toBe('从第 7 行开始，有定位点离前后的定位点太远，任何移动都不可能这么快。已略去。');
+    expect(note('zh', 3)).toBe('从第 7 行开始，有 3 个定位点比前一个定位点时间早。已按文件中的顺序保留。');
     S.lang.value = 'en';
   });
 
   it('groups large counts in notes and problems, and still picks the plural form by the count', () => {
     const note = (lang: Lang, n: Note) => { S.lang.value = lang; return noteText(n); };
     const title = (lang: Lang, p: Problem) => { S.lang.value = lang; return problemTitle(p); };
-    expect(note('en', { kind: 'void', count: 1 })).toBe('1 fix without a position was skipped.');
-    expect(note('en', { kind: 'void', count: 12_345 })).toBe('12,345 fixes without a position were skipped.');
-    expect(note('zh', { kind: 'void', count: 12_345 })).toBe('跳过了 12,345 个没有位置的定位点。');
+    expect(note('en', { kind: 'badPosition', count: 1 })).toBe("1 point was left out for a position that can't be read, or is off the Earth.");
+    expect(note('en', { kind: 'badPosition', count: 12_345 })).toBe("12,345 points were left out for a position that can't be read, or is off the Earth.");
+    expect(note('zh', { kind: 'badPosition', count: 12_345 })).toBe('略去了 12,345 个位置无法读取或不在地球上的点。');
     expect(note('en', { kind: 'zeroSats', count: 2000, stale: 1 })).toBe('2,000 fixes report 0 satellites used; 1 of them repeats the previous position.');
     expect(note('en', { kind: 'zeroSats', count: 2000, stale: 1500 })).toBe('2,000 fixes report 0 satellites used; 1,500 of them repeat the previous position.');
     expect(note('en', { kind: 'repeatsDropped', count: 1200, long: 1 })).toMatch(/^1,200 fixes that only repeated .* 1 stretch longer than 2 minutes counts as a gap\.$/);
     expect(title('en', { kind: 'checksum', count: 1, line: 7 })).toBe('1 sentence failed its checksum');
     expect(title('en', { kind: 'checksum', count: 1500, line: 7 })).toBe('1,500 sentences failed their checksums');
-    expect(title('zh', { kind: 'backwards', count: 1500, line: 7 })).toBe('1,500 个定位点时间倒退');
+    expect(title('zh', { kind: 'checksum', count: 1500, line: 7 })).toMatch(/^1,500 /);
     // Line numbers stay as an editor shows them.
     S.lang.value = 'en';
     expect(problemBody({ kind: 'truncated', line: 12_001, chars: 12, kept: 12_000 })).toBe(
@@ -142,6 +149,8 @@ describe('translations', () => {
     expect(note('en', 2, 43_210.4)).toBe('2 gaps without fixes; the longest lasts 12:00:10.');
     expect(note('en', 1500, 600)).toBe('1,500 gaps without fixes; the longest lasts 10:00.');
     expect(note('zh', 2, 43_210.4)).toBe('有 2 段没有定位的中断，最长 12:00:10。');
+    // One gap: how long it lasts, not "the longest", in Chinese too.
+    expect(note('zh', 1, 45)).toBe('有 1 段没有定位的中断，持续 0:45。');
     S.lang.value = 'en';
   });
 
@@ -175,7 +184,7 @@ describe('translations', () => {
   });
 
   it("titles each README with the app's name in its own language, and leaves the English name out of the Chinese docs", () => {
-    // The Chinese README's title and the development guide's first line read 轨迹绘图器（Track Log Plotter）.
+    // The Chinese README's title and the development guide's first line read 轨迹绘图器（Track Log Plotter） before.
     const doc = (f: string) => readFileSync(join(ROOT, f), 'utf8');
     expect(['README.md', 'README.zh-CN.md'].map((f) => doc(f).split('\n')[0])).toEqual([`# ${translate('en', 'app.name')}`, `# ${translate('zh', 'app.name')}`]);
     for (const f of ['README.zh-CN.md', 'DEVELOPMENT.zh-CN.md']) expect(doc(f), f).not.toContain(translate('en', 'app.name'));
@@ -183,6 +192,8 @@ describe('translations', () => {
 
   it('says "this device" rather than "this computer", which reads oddly on a phone (Chinese has 本机)', () => {
     expect(JSON.stringify(MESSAGES.en)).not.toMatch(/computer/i);
+    // The page's description, which search results and link previews show, too.
+    expect(readFileSync(join(ROOT, 'index.html'), 'utf8')).not.toMatch(/computer/i);
     expect([translate('en', 'empty.privacy'), translate('en', 'clock.thisDevice'), translate('zh', 'clock.thisDevice')]).toEqual(['Your files stay on this device. Nothing is uploaded.', "This device's time zone", '本机的时区']);
   });
 
@@ -231,7 +242,7 @@ describe('translations', () => {
     const built = builtKeys();
     for (const k of built) expect(en[k], `missing message ${k}`).toBeDefined();
     const prefixes = new Set([...src.matchAll(/\bt\(\s*`([\w.]+)\$\{/g)].map((m) => m[1]));
-    expect([...prefixes].sort()).toEqual(['basemap.', 'field.', 'halo.hint.', 'measure.', 'note.', 'problem.', 'settings.', 'toast.error.', 'unit.']);
+    expect([...prefixes].sort()).toEqual(['basemap.', 'drop.', 'export.', 'field.', 'halo.hint.', 'measure.', 'note.', 'problem.', 'settings.', 'toast.error.', 'unit.']);
     expect(Object.keys(en).filter((k) => !used.has(k) && !built.has(k))).toEqual([]);
   });
 

@@ -1,12 +1,13 @@
 import type { LoadedTrack, MeasureKey } from '../model/types';
 import { quantilesIn } from '../derive/geo';
 import { MOVING_KMH } from '../derive/derive';
+import { timeView } from '../state/timeview';
 
 /** Faster than runners keep up (km/h). Above it, speed steps are spaced on a log scale. */
 export const RUNNING_KMH = 20;
 
 /** Number of color steps per measure. */
-export const STEPS: Record<MeasureKey, number> = { speed: 5, ele: 5, grade: 5, hdop: 4, sats: 4, fix: 2, accel: 5 };
+export const STEPS: Record<MeasureKey, number> = { speed: 5, ele: 5, grade: 5, hdop: 4, hacc: 4, vacc: 4, sats: 4, fix: 2, accel: 5, hr: 5, steps: 5 };
 
 /** Fixed step edges where the measure has a natural scale. */
 const FIXED: Partial<Record<MeasureKey, number[]>> = {
@@ -15,6 +16,9 @@ const FIXED: Partial<Record<MeasureKey, number[]>> = {
   sats: [10, 7, 5], // more satellites is better: step 0 is 10 or more
   accel: [1.1, 1.25, 1.5, 2], // g, gravity included (1 g at rest): calm, light, firm, hard, a jolt
 };
+
+/** The logger's estimated accuracy (horizontal or vertical), in meters or, in imperial units, feet: within 5 m, 10 m, 20 m, or more. */
+const ACCURACY_EDGES = { metric: [5, 10, 20], imperial: [15, 30, 60] };
 
 export interface Scale {
   key: MeasureKey;
@@ -29,7 +33,7 @@ export interface Scale {
   log: boolean;
 }
 
-/** The value of a measure at fix i (km/h, m, |%|, HDOP, count, fix quality, g); NaN when missing. */
+/** The value of a measure at fix i (km/h, m, |%|, HDOP, m, count, fix quality, g, beats a minute, steps); NaN when missing. */
 export function valueAt(tr: LoadedTrack, key: MeasureKey, i: number): number {
   switch (key) {
     case 'speed': return tr.derived.kmh[i];
@@ -39,6 +43,10 @@ export function valueAt(tr: LoadedTrack, key: MeasureKey, i: number): number {
     case 'sats': return tr.cols.sats[i];
     case 'fix': return tr.cols.fixq[i] > 0 ? tr.cols.fixq[i] : NaN;
     case 'accel': return tr.cols.accel[i];
+    case 'hacc': return tr.cols.hacc[i];
+    case 'vacc': return tr.cols.vacc[i];
+    case 'hr': return tr.cols.hr[i];
+    case 'steps': return tr.cols.steps[i];
   }
 }
 
@@ -50,7 +58,8 @@ export function hasMeasure(tr: LoadedTrack, key: MeasureKey): boolean {
 /** Step index for a value, or -1 when it's missing. */
 export function stepOf(scale: Scale, v: number): number {
   if (!Number.isFinite(v)) return -1;
-  if (scale.key === 'fix') return v >= 2 ? 1 : 0;
+  // Fix type: plain GPS, corrected, and (when a shown log has them) positions the file says weren't measured.
+  if (scale.key === 'fix') return v >= 3 ? (scale.steps > 2 ? 2 : 0) : v >= 2 ? 1 : 0;
   const x = v * scale.factor;
   const e = scale.edges;
   if (scale.key === 'sats') {
@@ -120,7 +129,7 @@ export function logEdges(lo: number, hi: number, steps: number): number[] {
 }
 
 /**
- * Builds the scale for a measure. Speed and elevation steps come from the
+ * Builds the scale for a measure. Speed, elevation, heart rate and step count steps come from the
  * tracks passed in (the shown ones), so a step means the same value on each.
  */
 export function buildScale(key: MeasureKey, tracks: LoadedTrack[], factor = 1, relativeFor?: LoadedTrack): Scale {
@@ -128,19 +137,26 @@ export function buildScale(key: MeasureKey, tracks: LoadedTrack[], factor = 1, r
   if (key === 'hdop' && relativeFor?.derived.hdopRelative && relativeFor.derived.hdopQ) {
     return { key, steps, edges: relativeFor.derived.hdopQ.map((q) => round(q, 0.01)), factor: 1, relative: true, log: false };
   }
+  // Accuracy steps in round numbers of the chosen unit (the factor turns meters into it).
+  if (key === 'hacc' || key === 'vacc') return { key, steps, edges: factor === 1 ? ACCURACY_EDGES.metric : ACCURACY_EDGES.imperial, factor, relative: false, log: false };
   const fixed = FIXED[key];
   if (fixed) return { key, steps, edges: fixed, factor: 1, relative: false, log: false };
-  if (key === 'fix') return { key, steps, edges: [], factor: 1, relative: false, log: false };
+  if (key === 'fix') {
+    // A third step, "not measured" (estimated, entered by hand or simulated), only when a log has such positions.
+    const unmeasured = tracks.some((tr) => tr.cols.fixq.some((q) => q >= 3));
+    return { key, steps: unmeasured ? 3 : 2, edges: [], factor: 1, relative: false, log: false };
+  }
   // Each track adds the same number of evenly spaced values of its own (its
   // spread, kept since it loaded), so a long walk doesn't claim every step from
   // a shorter drive loaded beside it. Stops all fall in the first speed step
   // anyway, so the speed spreads leave them out.
+  const spreadOf = (tr: LoadedTrack) => (key === 'speed' ? tr.derived.speedSpread : key === 'hr' ? tr.derived.hrSpread : key === 'steps' ? tr.derived.stepsSpread : tr.derived.eleSpread);
   let size = 0;
-  for (const tr of tracks) size += (key === 'speed' ? tr.derived.speedSpread : tr.derived.eleSpread).length;
+  for (const tr of tracks) size += spreadOf(tr).length;
   if (size === 0) return { key, steps, edges: [1, 2, 3, 4], factor, relative: false, log: false };
   const pool = new Float64Array(size);
   let m = 0;
-  for (const tr of tracks) for (const v of key === 'speed' ? tr.derived.speedSpread : tr.derived.eleSpread) pool[m++] = v * factor;
+  for (const tr of tracks) for (const v of spreadOf(tr)) pool[m++] = v * factor;
   if (key === 'speed') {
     // Faster than running: space the steps on a log scale, so a walk and a
     // drive shown together each keep several colors.
@@ -169,8 +185,10 @@ export function timeShares(tr: LoadedTrack, scale: Scale): number[] {
 
 const sharesMemo = new WeakMap<Scale, WeakMap<LoadedTrack, number[]>>();
 
-function countShares(tr: LoadedTrack, scale: Scale): number[] {
+function countShares(track: LoadedTrack, scale: Scale): number[] {
   const out: number[] = Array.from({ length: scale.steps }, () => 0);
+  // In time order: a log keeps fixes earlier than the one before them where the file has them.
+  const tr = timeView(track);
   const { t } = tr.cols;
   let total = 0;
   for (let i = 1; i < tr.cols.n; i++) {

@@ -2,14 +2,15 @@
 import type { ColorKey, MeasureKey, Note, Problem, Format, LoadedTrack } from '../model/types';
 import type { Scale } from '../color/scale';
 import { fmtBytes, fmtDuration, fmtEle, fmtNum, fmtSpeed } from '../format';
-import { locale, t, units } from '../state/store';
+import { locale, sentences, t, units } from '../state/store';
 import { trackName, type TrackItem } from '../state/logic';
 import { isCombined } from '../combine/combine';
 
 export function unitOf(key: MeasureKey): string {
   const imp = units.value === 'imperial';
   if (key === 'speed') return imp ? t('unit.mph') : t('unit.kmh');
-  if (key === 'ele') return imp ? t('unit.ft') : t('unit.m');
+  if (key === 'ele' || key === 'hacc' || key === 'vacc') return imp ? t('unit.ft') : t('unit.m');
+  if (key === 'hr') return t('unit.bpm');
   if (key === 'grade') return '%';
   if (key === 'accel') return t('unit.g');
   return '';
@@ -62,7 +63,7 @@ function digitsFor(edges: number[]): number {
 /** Labels for each step of a scale, in display units. */
 export function stepLabels(s: Scale): string[] {
   const loc = locale.value;
-  if (s.key === 'fix') return [t('fix.gps'), t('fix.corrected')];
+  if (s.key === 'fix') return s.steps > 2 ? [t('fix.gps'), t('fix.corrected'), t('fix.unmeasured')] : [t('fix.gps'), t('fix.corrected')];
   const d = digitsFor(s.edges);
   const f = (v: number) => fmtNum(v, loc, d, d);
   const e = s.edges;
@@ -83,8 +84,12 @@ export function valueText(key: MeasureKey, v: number): string {
     case 'grade': return `${v > 0 ? '+' : ''}${fmtNum(v, loc, 1, 1)}%`;
     case 'hdop': return fmtNum(v, loc, 1, 1);
     case 'sats': return t('readout.sats', { n: v });
-    case 'fix': return v >= 2 ? t('fix.corrected') : t('fix.gps');
+    // Each fix type as the file names it: plain GPS, corrected, estimated, entered by hand, simulated.
+    case 'fix': return v === 2 ? t('fix.corrected') : v === 3 ? t('fix.estimated') : v === 4 ? t('fix.manual') : v === 5 ? t('fix.simulated') : t('fix.gps');
     case 'accel': return `${fmtNum(v, loc, 2, 2)} ${t('unit.g')}`;
+    case 'hacc': case 'vacc': return `${fmtEle(v, units.value, loc)} ${unitOf(key)}`;
+    case 'hr': return `${fmtNum(v, loc, 0, 0)} ${t('unit.bpm')}`;
+    case 'steps': return fmtNum(v, loc, 0, 0);
   }
 }
 
@@ -105,7 +110,7 @@ export function problemTitle(p: Problem): string {
 export function problemBody(p: Problem): string {
   switch (p.kind) {
     case 'truncated': return t('problem.truncated.body', { line: p.line, chars: grouped(p.chars), kept: grouped(p.kept) });
-    case 'checksum': case 'glued': case 'garbage': case 'badRows': case 'backwards': case 'jump':
+    case 'checksum': case 'glued': case 'garbage': case 'noSentence': case 'badRows':
       return t(`problem.${p.kind}.body`, { n: grouped(p.count), line: p.line });
     case 'unclosed': return t('problem.unclosed.body', { kept: grouped(p.kept) });
     case 'badXml': return t('problem.badXml.body', { line: p.line, kept: grouped(p.kept) });
@@ -129,14 +134,17 @@ export function noteText(n: Note): string {
       return t(n.inferred ? 'note.speedUnitInferred' : 'note.speedUnit', unit);
     }
     case 'ignored': return t('note.ignored', { fields: n.fields.map(fieldName).join(t('list.sep')) });
-    case 'void': case 'timeless': case 'duplicates': case 'timelessWaypoints': return t(`note.${n.kind}`, { n: grouped(n.count) });
+    case 'void': case 'timeless': case 'badPosition': case 'nullIsland': case 'sameTime': return t(`note.${n.kind}`, { n: grouped(n.count) });
+    case 'outOfOrder': return t('note.outOfOrder', { n: grouped(n.count), line: n.line });
     // The longest gap as the Duration row writes a time: "12:00:10".
-    case 'gaps': return t('note.gaps', { n: grouped(n.count), longest: fmtDuration(n.longestS) });
+    // One gap has no "longest": its own wording, in each language (Chinese has no plural forms to pick it by).
+    case 'gaps': return n.count === 1 ? t('note.gapOne', { longest: fmtDuration(n.longestS) }) : t('note.gaps', { n: grouped(n.count), longest: fmtDuration(n.longestS) });
     case 'zeroSats': return zeroSatsText(n.count, n.stale);
     case 'motion': return t('note.motion', { n: n.rate });
+    case 'speedPartial': return t('note.speedPartial', { n: n.percent });
     case 'repeatsDropped': {
       const dropped = t('note.repeatsDropped', { n: grouped(n.count) });
-      return n.long ? `${dropped} ${t('note.repeatsLong', { n: grouped(n.long) })}` : dropped;
+      return n.long ? sentences(dropped, t('note.repeatsLong', { n: grouped(n.long) })) : dropped;
     }
     default: return t(`note.${n.kind}`);
   }

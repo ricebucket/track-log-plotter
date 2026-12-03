@@ -20,7 +20,7 @@
 //   C marks a point the user saved and V a voice note, both shown as button
 //   presses.
 import type { FieldKey, FixQuality, Flag, Note, ParsedTrack, Problem } from '../model/types';
-import { ColumnBuilder, isPosition, present } from './columns';
+import { ColumnBuilder, present } from './columns';
 import { blankAt, isSpace, lastNonSpace, numAt } from './scan';
 
 /** A field's number, or NaN when it is blank. */
@@ -145,6 +145,32 @@ function two(s: string, i: number): number {
   return a >= 0 && a <= 9 && b >= 0 && b <= 9 ? a * 10 + b : -1;
 }
 
+// The older layout's VALID and FIX MODE fields, read in place. Upper-casing
+// turns a few letters beyond ASCII into these (ß into SS, ſ into S), so a field
+// with any such character is read the way it always was, slice and all.
+
+/** Whether s[a, b) says DGPS in any case: s.slice(a, b).trim().toUpperCase().includes('DGPS'). */
+function saysDgps(s: string, a: number, b: number): boolean {
+  let wide = false;
+  for (let i = a; i < b; i++) {
+    const c = s.charCodeAt(i);
+    if (c > 127) wide = true;
+    else if ((c | 32) === 100 && i + 3 < b && (s.charCodeAt(i + 1) | 32) === 103 && (s.charCodeAt(i + 2) | 32) === 112 && (s.charCodeAt(i + 3) | 32) === 115) return true; // d g p s
+  }
+  return wide && s.slice(a, b).trim().toUpperCase().includes('DGPS');
+}
+
+/** Whether s[a, b) holds a 2 or 3 followed by D in any case: /[23]D/.test(s.slice(a, b).trim().toUpperCase()). */
+function says2d3d(s: string, a: number, b: number): boolean {
+  let wide = false;
+  for (let i = a; i < b; i++) {
+    const c = s.charCodeAt(i);
+    if (c > 127) wide = true;
+    else if ((c === 50 || c === 51) && i + 1 < b && (s.charCodeAt(i + 1) | 32) === 100) return true; // 2 or 3, then d
+  }
+  return wide && /[23]D/.test(s.slice(a, b).trim().toUpperCase());
+}
+
 export function parseFusion(text: string): ParsedTrack {
   const problems: Problem[] = [];
   const notes: Note[] = [];
@@ -209,16 +235,22 @@ export function parseFusion(text: string): ParsedTrack {
   let yr = 0, mo = 0, dy = 0, haveYmd = false;
   let dayShift = 0, lastTod = -1;
   let noDate = false, badRows = 0, badRowsLine = 0, voidCount = 0;
-  /** A row had a position but no usable time. */
-  let untimed = false;
+  // Rows with a position but no usable time, in the file's order: the log, if it has no times at all; else left
+  // out, and counted.
+  const tb = new ColumnBuilder(true);
+  let untimed = 0;
   let truncated: { line: number; chars: number } | null = null;
   if (cut.length < N) cut = new Int32Array(N);
   // Field k of the current line is src[FS[k], FE[k]).
   const FS = new Int32Array(N), FE = new Int32Array(N);
-  const field = (k: number) => src.slice(FS[k], FE[k]);
   const numField = (k: number) => num(src, FS[k], FE[k]);
-  /** A dilution of precision; 0 is a placeholder, so it counts as missing (as in GPX and NMEA). */
-  const dopField = (k: number) => { const v = numField(k); return v > 0 ? v : NaN; };
+  /** A dilution of precision, as the file gives it (0 included, as in GPX and NMEA). */
+  const dopField = numField;
+  /** A row with a position but no time it can be placed at; or, without a whole position, no fix. */
+  const noTime = (lat: number, lon: number, line: number) => {
+    if (Number.isFinite(lat) && Number.isFinite(lon)) { tb.push({ t: NaN, lat, lon, ele: iAlt >= 0 ? numField(iAlt) : NaN, line }); untimed++; }
+    else voidCount++;
+  };
 
   if (iTime >= 0 && iLat >= 0 && iLon >= 0) {
     while (more) {
@@ -281,9 +313,8 @@ export function parseFusion(text: string): ParsedTrack {
           if (!dated && lastTod >= 0 && tod < lastTod - 43200) dayShift++;
           lastTod = tod;
           const t = Date.UTC(yr, mo - 1, dy + dayShift, hh, mi, ss, ms);
-          const valid = iValid >= 0 ? field(iValid).trim().toUpperCase() : '';
-          const mode = iFix >= 0 ? field(iFix).trim().toUpperCase() : '';
-          const fixq: FixQuality = valid.includes('DGPS') ? 2 : /[23]D/.test(mode) ? 1 : 0;
+          // Corrected when VALID says DGPS; else a fix of known quality when FIX MODE says 2D or 3D.
+          const fixq: FixQuality = iValid >= 0 && saysDgps(src, FS[iValid], FE[iValid]) ? 2 : iFix >= 0 && says2d3d(src, FS[iFix], FE[iFix]) ? 1 : 0;
           const kept = b.push({
             t, lat, lon, ele: iAlt >= 0 ? numField(iAlt) : NaN, speed: iSpeed >= 0 ? numField(iSpeed) / 3.6 : NaN,
             course: iHead >= 0 ? numField(iHead) : NaN, hdop: iHdop >= 0 ? dopField(iHdop) : NaN,
@@ -306,14 +337,8 @@ export function parseFusion(text: string): ParsedTrack {
           const past = !dated && lastTod >= 0 && tod < lastTod - 43200 ? 1 : 0;
           rows.push(haveYmd ? Date.UTC(yr, mo - 1, dy + dayShift + past, hh, mi, ss, ms) : Date.UTC(1970, 0, 1, hh, mi, ss, ms), r.n, -1);
           voidCount++;
-        } else {
-          voidCount++;
-          if (isPosition(lat, lon)) untimed = true;
-        }
-      } else if (Number.isFinite(lat) || Number.isFinite(lon)) {
-        voidCount++;
-        if (isPosition(lat, lon)) untimed = true;
-      }
+        } else noTime(lat, lon, lineNo);
+      } else if (Number.isFinite(lat) || Number.isFinite(lon)) noTime(lat, lon, lineNo);
       // An accelerometer reading belongs to the timed row above it: a fix, or a time without a position.
       if (motion && rows.n) {
         const x = numField(iAx), y = numField(iAy), z = numField(iAz);
@@ -345,21 +370,28 @@ export function parseFusion(text: string): ParsedTrack {
     if (at >= 0) { const peak = accelPeak(r, rows.s0[k], rows.s1[k]); b.accel[at] = Number.isFinite(peak) ? peak : NaN; }
   }
   const series = r.n ? readingSeries(rows, r, perSecond) : undefined;
-  const cols = b.build();
+  // No times at all: the rows with a position are the log, in the file's order.
+  const timeless = b.n === 0 && tb.n > 0;
+  const kb = timeless ? tb : b;
+  const cols = kb.build();
 
   if (truncated) problems.push({ kind: 'truncated', line: truncated.line, chars: truncated.chars, kept: cols.n });
   if (badRows) problems.push({ kind: 'badRows', count: badRows, line: badRowsLine });
-  if (b.counts.backwards) problems.push({ kind: 'backwards', count: b.counts.backwards, line: b.counts.backwardsLine });
-  if (b.counts.jumps) problems.push({ kind: 'jump', count: b.counts.jumps, line: b.counts.jumpLine });
-  if (cols.n === 0) problems.push(untimed ? { kind: 'noFixes', timeless: true } : { kind: 'noFixes' });
+  if (cols.n === 0) problems.push({ kind: 'noFixes' });
 
   if (present(cols, 'speed')) notes.push({ kind: 'speedUnit', unit: 'kmh', inferred: false });
-  notes.push({ kind: 'noZone' });
-  if (noDate) notes.push({ kind: 'noDate' });
+  if (timeless) notes.push({ kind: 'noTimes' });
+  else {
+    notes.push({ kind: 'noZone' });
+    if (noDate) notes.push({ kind: 'noDate' });
+    if (untimed) notes.push({ kind: 'timeless', count: untimed });
+  }
   if (r.n) notes.push({ kind: 'motion', rate: perSecond });
-  const noPosition = voidCount + b.counts.noPosition;
-  if (noPosition) notes.push({ kind: 'void', count: noPosition });
-  if (b.counts.duplicates) notes.push({ kind: 'duplicates', count: b.counts.duplicates });
+  if (voidCount) notes.push({ kind: 'void', count: voidCount });
+  if (kb.counts.badPosition) notes.push({ kind: 'badPosition', count: kb.counts.badPosition });
+  if (kb.counts.nullIsland) notes.push({ kind: 'nullIsland', count: kb.counts.nullIsland });
+  if (kb.counts.outOfOrder) notes.push({ kind: 'outOfOrder', count: kb.counts.outOfOrder, line: kb.counts.outOfOrderLine });
+  if (kb.counts.sameTime) notes.push({ kind: 'sameTime', count: kb.counts.sameTime });
 
   const fields: FieldKey[] = ['time', 'position'];
   if (present(cols, 'ele')) fields.push('ele');
@@ -371,6 +403,10 @@ export function parseFusion(text: string): ParsedTrack {
   if (cols.fixq.some((q) => q > 0)) fields.push('fix');
   if (present(cols, 'accel')) fields.push('accel');
   if (flags.length) fields.push('flags');
+  if (timeless) fields.shift();
 
-  return { format: 'fusion', creator: null, name: null, cols, flags, problems, notes, fields, lines: lineCount, clock: 'utc', ...(series ? { motion: series } : {}) };
+  return {
+    format: 'fusion', creator: null, name: null, cols, flags, problems, notes, fields, lines: lineCount,
+    ...(timeless ? { timeless: true as const } : { clock: 'utc' }), ...(series ? { motion: series } : {}),
+  };
 }

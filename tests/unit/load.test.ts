@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import { detectFormat, MAX_BYTES, parseText, transferables } from '../../src/parse/index';
 import { nmeaChecksum, parseNmea } from '../../src/parse/nmea';
+import { noteText } from '../../src/ui/labels';
+import { explain } from '../../src/ui/computedText';
+import { translate } from '../../src/i18n/i18n';
 import { fixture, fixtureNames } from '../helpers/fixtures';
 
 describe('loading files', () => {
@@ -26,11 +29,12 @@ describe('loading files', () => {
     expect(parseText('x', 'big.gpx', MAX_BYTES + 1)).toEqual({ ok: false, file: 'big.gpx', error: 'tooBig' });
   });
 
-  it('says an NMEA log with positions but no times has no times, not merely no fixes', () => {
+  it('opens an NMEA log with positions but no times, in the file\'s order, without a timeline', () => {
     const sentence = (body: string) => `$${body}*${nmeaChecksum(body)}`;
-    // GLL as NMEA before version 2 writes it: a position, without a time.
+    // GLL as NMEA before version 2 writes it: a position, without a time. It was refused; raw data is kept.
     const gll = (lat: string) => sentence(`GPGLL,${lat},N,07358.87242,W`);
-    expect(parseText([gll('4046.08572'), gll('4046.08600'), ''].join('\n'), 'old.nmea')).toEqual({ ok: false, file: 'old.nmea', error: 'noTimes' });
+    const r = parseText([gll('4046.08572'), gll('4046.08600'), ''].join('\n'), 'old.nmea');
+    expect(r.ok && [r.track.cols.n, r.track.timeless, r.track.notes.some((n) => n.kind === 'noDate')]).toEqual([2, true, false]);
     // Times without positions, and positions a sentence calls void, are no fixes.
     const gga = sentence('GPGGA,130500.00,,,,,0,00,99.99,,,,,,');
     const voidRmc = sentence('GPRMC,,V,4046.08572,N,07358.87242,W,,,140626,,,N');
@@ -47,6 +51,39 @@ describe('loading files', () => {
     expect(run.ok && run.track.notes.map((n) => n.kind)).toEqual(expect.arrayContaining(['hdopRelative', 'speedUnit']));
     const cut = parseText(fixture('central-park-loop-truncated.nmea'), 'a.nmea');
     expect(cut.ok && cut.track.problems).toEqual([expect.objectContaining({ kind: 'truncated', chars: 28 })]);
+  });
+
+  it('says how much speed a file gives when speed is worked out from positions anyway, and when it gives none', () => {
+    const speedNotes = (text: string, name: string) => {
+      const r = parseText(text, name);
+      if (!r.ok) throw new Error(r.error);
+      return r.track.notes.filter((n) => n.kind === 'speedDerived' || n.kind === 'speedPartial');
+    };
+    const sentence = (body: string) => `$${body}*${nmeaChecksum(body)}`;
+    // A walk in Central Park, 30 s: GGA each second, and RMC (which carries speed) every third second.
+    const lines: string[] = [];
+    for (let i = 0; i < 30; i++) {
+      const hms = `1305${String(i).padStart(2, '0')}.00`, lat = `4046.${String(8572 + i * 30).padStart(5, '0')}`;
+      if (i % 3 === 0) lines.push(sentence(`GPRMC,${hms},A,${lat},N,07358.87242,W,1.1,0.0,140626,,,A`));
+      lines.push(sentence(`GPGGA,${hms},${lat},N,07358.87242,W,1,09,0.9,25.4,M,-32.6,M,,`));
+    }
+    expect(speedNotes(lines.join('\n') + '\n', 'walk.nmea')).toEqual([{ kind: 'speedPartial', percent: 33 }]);
+    // GPX with speed at 4 of each 10 points.
+    const pts = Array.from({ length: 50 }, (_, i) =>
+      `<trkpt lat="${(40.78 + i * 0.00001).toFixed(5)}" lon="-73.965"><time>2026-06-14T13:05:${String(i).padStart(2, '0')}Z</time>${i % 10 < 4 ? '<speed>1.1</speed>' : ''}</trkpt>`);
+    const gpx = `<?xml version="1.0"?><gpx version="1.0" creator="Test"><trk><trkseg>${pts.join('')}</trkseg></trk></gpx>`;
+    expect(speedNotes(gpx, 'walk.gpx')).toEqual([{ kind: 'speedPartial', percent: 40 }]);
+    // No speed at all: the note as before. Speed at half the fixes or more: speed from the file, and no note.
+    expect(speedNotes(lines.filter((l) => l.includes('GGA')).join('\n') + '\n', 'walk.nmea')).toEqual([{ kind: 'speedDerived' }]);
+    expect(speedNotes(gpx.replace(/<\/time><\/trkpt>/g, '</time><speed>1.1</speed></trkpt>'), 'walk.gpx')).toEqual([]);
+    expect(noteText({ kind: 'speedPartial', percent: 33 })).toBe('The file gives speed at only 33% of fixes, so speed is worked out from positions and times.');
+    expect(translate('zh', 'note.speedPartial', { n: 33 })).toBe('文件只在 33% 的定位点上给出速度，因此速度根据位置和时间计算。');
+    // The calculator's explanation beside speed says the same: "This file has no speed" was wrong for these.
+    const partial = parseText(gpx, 'walk.gpx'), none = parseText(lines.filter((l) => l.includes('GGA')).join('\n') + '\n', 'walk.nmea');
+    if (!partial.ok || !none.ok) throw new Error('not read');
+    expect(explain.speedDerived(partial.track)).toBe('This file gives speed at only 40% of its fixes, so speed is worked out from the distance and time between neighboring fixes.');
+    expect(explain.speedDerived(none.track)).toBe('This file has no speed, so speed is worked out from the distance and time between neighboring fixes.');
+    expect(explain.maxSpeed(true, partial.track)).toContain('only 40% of its fixes');
   });
 
   it('lists the typed-array buffers to transfer', () => {

@@ -4,7 +4,9 @@
 // small synthetic walks in Central Park cover the rest.
 import { describe, expect, it } from 'vitest';
 import { checkCombine, combineTracks, isCombined, MAX_LOG_SECONDS, recombine, Use, type ComboTrack } from '../../src/combine/combine';
-import type { LoadedTrack } from '../../src/model/types';
+import type { LoadedTrack, ParsedTrack } from '../../src/model/types';
+import { ColumnBuilder } from '../../src/parse/columns';
+import { derive } from '../../src/derive/derive';
 import { load } from '../helpers/fixtures';
 import { KY, logAt, loop, noiseFrom, walk } from '../helpers/walks';
 
@@ -64,6 +66,27 @@ describe('combining logs: the instant checks', () => {
 
   it('refuses logs that share no time at all when no time zone can be set', () => {
     expect(checkCombine([car, load('central-park-loop.nmea')])).toEqual({ ok: false, reason: 'noOverlap' });
+  });
+
+  it('combines three logs where two hand over to each other, each sharing time with the third', () => {
+    // A logger all the way; one phone's log ends 2 s before the next one's starts. Refused as sharing no time, though
+    // the same logs overlapping by 11 s were combined.
+    const whole = walk({ seed: 21, seconds: 600 }), first = walk({ seed: 22, offsetM: 2, seconds: 302 }), next = walk({ seed: 23, offsetM: 3, seconds: 600, gap: [0, 304] });
+    expect(checkCombine([whole, first, next])).toEqual({ ok: true });
+    const r = combineTracks([whole, first, next], { name: 'Combined' });
+    expect(r.ok && r.track.cols.n).toBe(600);
+    // A log that shares time with neither of the others still has nothing to be combined with.
+    expect(checkCombine([first, next])).toEqual({ ok: false, reason: 'noOverlap' });
+    expect(checkCombine([whole, first, walk({ seed: 24, shiftS: 3600 })])).toEqual({ ok: false, reason: 'noOverlap' });
+  });
+
+  it("offers to combine anyway, after a time zone check, only when every log shares time with another as they are", () => {
+    // Of three, the one whose zone is in doubt shares a little time with the first; the third shares none with either.
+    // "Combine anyway" was offered, and did nothing.
+    const a = walk({ seed: 2, seconds: 600 }), b = { ...walk({ seed: 3, offsetM: 3, seconds: 600, shiftS: 500 }), clock: 'utc' as const };
+    const alone = walk({ seed: 4, offsetM: 5, shiftS: 7200 });
+    expect(checkCombine([a, b, alone])).toEqual({ ok: false, reason: 'zone', log: 1, overlap: false });
+    expect(checkCombine([a, b, walk({ seed: 4, offsetM: 5 })])).toEqual({ ok: false, reason: 'zone', log: 1, overlap: true });
   });
 
   it('checks a log of a single fix too: it shares no time with a log it lies outside', () => {
@@ -315,6 +338,27 @@ describe('typical errors and shares', () => {
     expect(zero.combo.sources[1].share).toBeCloseTo(used / zero.cols.n, 9);
     expect(used).toBe(40);
   });
+
+  it("shows each source's typical error at its middle accuracy: a logger whose fixes are corrected shows its corrected error", () => {
+    // Three loggers 1.5 m, 3 m and 4 m out (root mean square), the first with every fix corrected at a steady HDOP.
+    // Its error was shown as an uncorrected fix's at that HDOP would be: 2.15 m, √2 times its own.
+    const build = (seed: number, sd: number, o: { hdop?: number; fixq?: 2 } = {}): LoadedTrack => {
+      const b = new ColumnBuilder(), r = noiseFrom(seed), kx = KY * Math.cos((40.7712 * Math.PI) / 180), t0 = Date.UTC(2026, 5, 14, 9, 0, 0);
+      for (let i = 0; i < 1200; i++) {
+        const [e, n] = path(i);
+        b.push({ t: t0 + i * 1000, lat: 40.7712 + (n + (r() * sd) / Math.SQRT2) / KY, lon: -73.9742 + (e + (r() * sd) / Math.SQRT2) / kx, hdop: o.hdop, fixq: o.fixq, line: i + 1 });
+      }
+      const fields: ParsedTrack['fields'] = o.fixq ? ['time', 'position', 'hdop', 'fix'] : ['time', 'position'];
+      const p: ParsedTrack = { format: 'nmea', creator: null, name: null, cols: b.build(), flags: [], problems: [], notes: [], fields, lines: 1200 };
+      return { ...p, file: `log-${seed}.nmea`, sizeBytes: 0, derived: derive(p) };
+    };
+    const c = combined([build(11, 1.5, { hdop: 0.9, fixq: 2 }), build(23, 3), build(37, 4)]);
+    const shown = c.combo.sources.map((s) => s.typicalM);
+    [1.5, 3, 4].forEach((truth, k) => {
+      expect(shown[k]).toBeGreaterThan(0.85 * truth);
+      expect(shown[k]).toBeLessThan(1.15 * truth);
+    });
+  });
 });
 
 describe('a source trusted 100%', () => {
@@ -540,6 +584,41 @@ describe('combining logs: corner cases', () => {
       if (!Number.isNaN(c)) found.push(`${sd} m${wander ? ' wandering' : ''}, seed ${seed}: ${c.toFixed(2)} s`);
     }
     expect(found).toEqual([]);
+  });
+
+  it("says a log's typical error is unknown where it shares under 30 s with the others, rather than giving its floor", () => {
+    // Two logs sharing 10 s were given 0.5 m each (or a number from those 10 s), and a third meeting the others for
+    // 10 s, 1 m: shown on the card as if measured. They're still weighted by those floors.
+    const path = (east: number, seed: number) => { const r = noiseFrom(seed); return (i: number): [number, number] => [1.4 * i + east + r(), 30 * Math.sin(i / 40) + r()]; };
+    const two = combined([logAt(300, path(0, 1)), logAt(600, path(3, 2), { keep: (i) => i >= 290 })]);
+    expect(two.combo.sources.map((x) => x.typicalM)).toEqual([NaN, NaN]);
+    const three = combined([logAt(600, path(0, 3)), logAt(600, path(2, 4)), logAt(1200, path(4, 5), { keep: (i) => i >= 590 })]);
+    expect(three.combo.sources.map((x) => Number.isNaN(x.typicalM))).toEqual([false, false, true]);
+    expect(three.combo.sources[0].typicalM).toBeGreaterThan(0.5);
+  });
+
+  it('lines up the clocks of a drive at road speeds with stops at lights, where a clock far off puts the logs over 100 m apart', () => {
+    // A square of streets driven at 54 or 90 km/h, stopping at each corner; the phone 3 s fast. Shifts far from 3 s left
+    // only the stops and turns within 100 m, which looked steadier than the right shift, and the clock was kept.
+    const corners = (v: number, driveS: number, stopS: number) => {
+      const pts: [number, number][] = [], dirs = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+      let east = 0, north = 0, d = 0;
+      while (pts.length < 1200) {
+        for (let s = 0; s < driveS; s++) {
+          const f = Math.min(1, (s + 0.5) / 5, (driveS - s - 0.5) / 5); // 5 s to speed up and to slow down
+          east += dirs[d][0] * v * f; north += dirs[d][1] * v * f; pts.push([east, north]);
+        }
+        for (let s = 0; s < stopS; s++) pts.push([east, north]);
+        d = (d + 1) % 4;
+      }
+      return pts;
+    };
+    for (const [v, driveS, stopS] of [[15, 40, 60], [25, 30, 30]]) {
+      const pts = corners(v, driveS, stopS), r = noiseFrom(3), s = noiseFrom(22);
+      const inCar = logAt(1200, (i) => [pts[i][0] + r(), pts[i][1] + r()]);
+      const onPhone = logAt(1200, (i) => [pts[i][0] + 2 + 3 * s(), pts[i][1] + 3 * s()], { leadS: 3 });
+      expect(Math.abs(combined([inCar, onPhone]).combo.sources[1].clockS - 3), `${v} m/s`).toBeLessThan(0.05);
+    }
   });
 
   it("can't line up the clocks of logs going straight at a steady speed: a clock off there looks the same as a log lying behind", () => {

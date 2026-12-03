@@ -76,4 +76,20 @@ describe('redraws', () => {
     act(() => S.select('D'));
     expect(calls.rows.sort()).toEqual(['D', 'F']);
   });
+
+  it('redraws only the changed row in select mode too, where each row has a grip, and none when a track moves', () => {
+    S.addLoaded(['central-park-loop.nmea', 'roosevelt-island-run.gpx', 'lower-manhattan-walk.gpx'].map(load));
+    render(<App Map={CountingMap} />);
+    act(() => S.startSelect());
+    expect(document.querySelectorAll('.track-row .grip')).toHaveLength(3);
+    calls.rows = [];
+    act(() => { S.setMeasure('A', 'halo', 'sats'); });
+    // Before: all 3 rows, each asking whether the list has other tracks to move past.
+    expect(calls.rows).toEqual(['A']);
+    // Moved, the rows only change places.
+    calls.rows = [];
+    act(() => S.moveTrack('C', 0));
+    expect(calls.rows).toEqual([]);
+    expect([...document.querySelectorAll('.track-row')].map((r) => (r as HTMLElement).dataset.track)).toEqual(['C', 'A', 'B']);
+  });
 });

@@ -5,7 +5,7 @@ import type { TrackItem } from '../state/logic';
 import * as S from '../state/store';
 import { t } from '../state/store';
 import { tipXY } from '../map/bridge';
-import { fixAt, hasFixNear } from '../state/inspect';
+import { fixAt, fixOf, hasFixNear } from '../state/inspect';
 import { differentDays, fmtClock, fmtDateClock } from '../time/zones';
 import { fmtNum } from '../format';
 import { measureTitle, metresText, valueText, unitOf } from './labels';
@@ -54,7 +54,7 @@ export function cardTop(y: number, height: number, floor: number): number {
   return Math.max(12, Math.min(y - 40, floor - height));
 }
 
-/** The fix inspector: a card on the map at the selected track's cursor. */
+/** The fix inspector: a card on the map at the selected track's cursor, or at the point picked in a log without times. */
 export function Tooltip() {
   const medianHint = useHintId();
   const peakHint = useHintId();
@@ -69,25 +69,32 @@ export function Tooltip() {
     const floor = (tl ? tl.top : window.innerHeight) - (box?.top ?? 0) - CARD_GAP;
     el.style.top = `${cardTop(xy.y, el.offsetHeight, floor)}px`;
   });
-  // The selected track, or inside its gap the shown track that has a fix there.
-  const sel = S.cursorItem.value;
+  // The selected track, or inside its gap the shown track that has a fix there; or the point picked in a log without
+  // times, which has no moment (nor time on the card, nor other tracks' values at that moment).
+  const pick = S.pickedFix.value;
+  const sel = pick ? pick.item : S.cursorItem.value;
   const ct = S.cursorT.value;
-  if (!xy || !sel || !sel.vis || ct === null) return null;
-  const f = fixAt(sel.track, S.trackTime(sel.id, ct));
+  if (!xy || !sel || !sel.vis) return null;
+  const f = pick ? fixOf(pick.item.track, pick.i) : ct === null ? null : fixAt(sel.track, S.trackTime(sel.id, ct));
   if (!f) return null;
   const loc = S.locale.value;
   // Each row: label, value, how the app worked it out (null when it's read
-  // from the file), and the measure it shows, if the map can draw it.
-  const rows: Row[] = [{ label: t('measure.speed'), value: valueText('speed', f.kmh), hint: isCombined(sel.track) ? t('computed.combinedSpeed') : sel.track.derived.speedFromFile ? null : explain.speedDerived(), measure: 'speed' }];
+  // from the file), and the measure it shows, if the map can draw it. Without
+  // times there's a speed only where the file gives one.
+  const rows: Row[] = pick && !Number.isFinite(f.kmh) ? [] : [{ label: t('measure.speed'), value: valueText('speed', f.kmh), hint: isCombined(sel.track) ? t('computed.combinedSpeed') : sel.track.derived.speedFromFile ? null : explain.speedDerived(sel.track), measure: 'speed' }];
   if (Number.isFinite(f.ele)) rows.push({ label: t('measure.ele'), value: valueText('ele', f.ele), hint: null, measure: 'ele' });
   if (Number.isFinite(f.ellipsoid)) rows.push({ label: t('inspect.ellipsoid'), value: `${fmtNum(f.ellipsoid * (S.units.value === 'imperial' ? 3.28084 : 1), loc, 0, 0)} ${unitOf('ele')}`, hint: explain.ellipsoid() });
   if (Number.isFinite(f.grade)) rows.push({ label: t('measure.grade'), value: valueText('grade', f.grade), hint: explain.grade(), measure: 'grade' });
   if (Number.isFinite(f.hdop)) rows.push({ label: 'HDOP', value: valueText('hdop', f.hdop) + (sel.track.derived.hdopRelative ? t('measure.relativeSuffix') : ''), hint: null, measure: 'hdop' });
   if (Number.isFinite(f.vdop)) rows.push({ label: 'VDOP', value: fmtNum(f.vdop, loc, 1, 1), hint: null });
   if (Number.isFinite(f.pdop)) rows.push({ label: 'PDOP', value: fmtNum(f.pdop, loc, 1, 1), hint: null });
+  if (Number.isFinite(f.hacc)) rows.push({ label: t('measure.hacc'), value: valueText('hacc', f.hacc), hint: null, measure: 'hacc' });
+  if (Number.isFinite(f.vacc)) rows.push({ label: t('measure.vacc'), value: valueText('vacc', f.vacc), hint: null, measure: 'vacc' });
   if (Number.isFinite(f.sats)) rows.push({ label: t('measure.sats'), value: fmtNum(f.sats, loc, 0, 0), hint: null, measure: 'sats' });
   if (f.fixq > 0) rows.push({ label: t('measure.fix'), value: valueText('fix', f.fixq), hint: null, measure: 'fix' });
   if (Number.isFinite(f.course)) rows.push({ label: t('inspect.course'), value: `${fmtNum(f.course, loc, 0, 0)}°`, hint: null });
+  if (Number.isFinite(f.hr)) rows.push({ label: t('measure.hr'), value: valueText('hr', f.hr), hint: null, measure: 'hr' });
+  if (Number.isFinite(f.steps)) rows.push({ label: t('measure.steps'), value: valueText('steps', f.steps), hint: null, measure: 'steps' });
   // Acceleration: a heading, then (below) every reading of the fix's second,
   // lowest first. Two are highlighted: the strongest, which the map and the
   // timeline color the second by, and the median (with an even count, the
@@ -107,7 +114,7 @@ export function Tooltip() {
   // All of the second's readings, or (very many of them) the ones listed out of how many.
   const readingsText = more > 0 ? t('inspect.readingsSome', { shown: rd.length, n: fmtNum(total, loc, 0, 0) }) : t('inspect.readings', { n: total });
 
-  const others = S.visible.value.filter((x) => x.id !== sel.id).flatMap((x) => {
+  const others = ct === null ? [] : S.visible.value.filter((x) => x.id !== sel.id).flatMap((x) => {
     // A track with no fix near this moment (in a gap, or before or after it) says so, rather than showing a fix far away.
     const at = S.trackTime(x.id, ct);
     if (!hasFixNear(x.track, at)) return [{ id: x.id, item: x, text: t('inspect.noFix') }];
@@ -126,7 +133,7 @@ export function Tooltip() {
     <div class="tooltip" ref={card} data-x={Math.round(xy.x)} data-y={Math.round(xy.y)} style={{ left: `${left}px`, top: `${Math.max(12, xy.y - 40)}px`, width: `${W}px` }} role="status" aria-live="off">
       <div class="tip-head">
         <Badge item={sel} size="small" />
-        <span class="mono tip-time">{(differentDays(sel.track.derived.stats.start, sel.track.derived.stats.end, S.zone.value) ? fmtDateClock : fmtClock)(f.t, S.zone.value, loc)}</span>
+        {!pick && <span class="mono tip-time">{(differentDays(sel.track.derived.stats.start, sel.track.derived.stats.end, S.zone.value) ? fmtDateClock : fmtClock)(f.t, S.zone.value, loc)}</span>}
         <button type="button" class="icon-btn tip-close" aria-label={t('common.close')} title={t('common.close')} onClick={() => S.clearCursor()}><IconClose size={14} /></button>
       </div>
       <dl class="tip-rows">
@@ -153,7 +160,8 @@ export function Tooltip() {
               </dt>
               <dd class="mono">{v}</dd>
             </div>
-            {k === measureTitle('accel') && rd.length > 0 && (
+            {/* A second's readings, when it has two or more: one alone is the value above. */}
+            {k === measureTitle('accel') && total > 1 && (
               <div>
                 <dt class="sr-only">{readingsText}</dt>
                 <dd class="tip-readings" title={readingsText}>

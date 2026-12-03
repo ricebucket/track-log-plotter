@@ -5,7 +5,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { scanXml } from '../../src/parse/xml';
 import { parseGpx } from '../../src/parse/gpx';
 import { nmeaChecksum, parseNmea } from '../../src/parse/nmea';
-import { parseText } from '../../src/parse/index';
+import { parseText, readText } from '../../src/parse/index';
+import { problemBody, problemTitle } from '../../src/ui/labels';
+import { translate } from '../../src/i18n/i18n';
 import type { ParseResult } from '../../src/model/types';
 
 const gpxDoc = (body: string) => `<?xml version="1.0"?><gpx version="1.1" creator="Test" xmlns="http://www.topografix.com/GPX/1/1"><trk>${body}</trk></gpx>`;
@@ -64,6 +66,46 @@ describe('the reading workers', () => {
     expect(StubWorker.made).toHaveLength(3);
   });
 
+  it('give way to this thread when one fails before its code has loaded: its files, and every file after them, are read here', async () => {
+    // As when the worker's code can't load: a page opened before the app was updated, or offline before the first file.
+    StubWorker.made = [];
+    vi.stubGlobal('Worker', StubWorker);
+    vi.stubGlobal('navigator', { hardwareConcurrency: 2 }); // a pool of one worker
+    vi.resetModules();
+    const { parseFile } = await import('../../src/parse/client');
+    const gpx = gpxDoc(`<trkseg>${trkpt(0)}${trkpt(1)}</trkseg>`);
+    const a = parseFile(new File([gpx], 'a.gpx')), b = parseFile(new File([NMEA_TEXT], 'b.nmea'));
+    expect(StubWorker.made).toHaveLength(1);
+    const w = StubWorker.made[0];
+    w.fire('error');
+    expect(w.terminated).toBe(true);
+    const [ra, rb] = await Promise.all([a, b]);
+    expect([ra.ok && ra.track.cols.n, rb.ok && rb.track.cols.n]).toEqual([2, 6]);
+    // No worker is tried again.
+    const c = parseFile(new File([gpx], 'c.gpx'));
+    expect(StubWorker.made).toHaveLength(1);
+    const rc = await c;
+    expect(rc.ok && rc.track.cols.n).toBe(2);
+  });
+
+  it('count the file a loaded worker crashes on as unreadable, rather than read it here, where it could freeze the page', async () => {
+    // A worker said to have failed "before answering" had its files read again on this thread: one crashing on a file
+    // too big for its memory had that file read here, all at once. A worker says when its code has loaded.
+    StubWorker.made = [];
+    vi.stubGlobal('Worker', StubWorker);
+    vi.stubGlobal('navigator', { hardwareConcurrency: 2 }); // a pool of one worker
+    vi.resetModules();
+    const { parseFile } = await import('../../src/parse/client');
+    const big = parseFile(new File(['x'], 'big.nmea'));
+    const w = StubWorker.made[0];
+    w.fire('message', { data: { ready: true } });
+    w.fire('error');
+    expect(await settled(big)).toEqual({ ok: false, file: 'big.nmea', error: 'unreadable' });
+    // Workers are still used: the next file goes to a new one.
+    parseFile(new File(['y'], 'next.gpx'));
+    expect(StubWorker.made).toHaveLength(2);
+  });
+
   it('answer "unreadable" when a result can\'t be sent back', async () => {
     const listeners: ((e: { data: unknown }) => Promise<void>)[] = [];
     const posted: [unknown, unknown[]][] = [];
@@ -79,7 +121,7 @@ describe('the reading workers', () => {
     await import('../../src/parse/worker');
     expect(listeners).toHaveLength(1);
     await listeners[0]({ data: { id: 7, file: new File([gpxDoc(`<trkseg>${trkpt(0)}${trkpt(1)}</trkseg>`)], 'walk.gpx') } });
-    expect(posted).toEqual([[{ id: 7, res: { ok: false, file: 'walk.gpx', error: 'unreadable' } }, []]]);
+    expect(posted).toEqual([[{ ready: true }, []], [{ id: 7, res: { ok: false, file: 'walk.gpx', error: 'unreadable' } }, []]]);
   });
 
   it('read a file saved as UTF-16, either byte order, as the text it holds', async () => {
@@ -87,7 +129,7 @@ describe('the reading workers', () => {
     const posted: { id: number; res: ParseResult }[] = [];
     vi.stubGlobal('self', {
       addEventListener: (_type: string, fn: (e: { data: unknown }) => Promise<void>) => listeners.push(fn),
-      postMessage: (m: { id: number; res: ParseResult }) => posted.push(m),
+      postMessage: (m: { id: number; res: ParseResult }) => { if ('res' in m) posted.push(m); },
     });
     vi.resetModules();
     await import('../../src/parse/worker');
@@ -143,6 +185,42 @@ function utf16(text: string, name: string, bigEndian = false): File {
   }
   return new File([bytes], name);
 }
+
+describe('the text of a file', () => {
+  const ascii = (s: string) => Array.from(s, (c) => c.charCodeAt(0));
+  /** A GPX walk in Central Park whose XML declaration names `encoding` (none if null), its track named by `name`, bytes in that encoding. */
+  const walk = (encoding: string | null, name: number[], before: number[] = []) => {
+    const decl = encoding === null ? '<?xml version="1.0"?>' : `<?xml version="1.0" encoding="${encoding}"?>`;
+    const head = `${decl}\n<gpx version="1.1" creator="Test" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>`;
+    return new File([new Uint8Array([...before, ...ascii(head), ...name, ...ascii(`</name><trkseg>${trkpt(0)}${trkpt(1)}</trkseg></trk></gpx>`)])], 'walk.gpx');
+  };
+  const nameOf = async (f: File) => {
+    const r = parseText(await readText(f), f.name, f.size);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.track.cols.n).toBe(2);
+    return r.track.name;
+  };
+  // 中央公园 (Central Park) in GB2312.
+  const GB = [0xd6, 0xd0, 0xd1, 0xeb, 0xb9, 0xab, 0xd4, 0xb0];
+
+  it('decodes a GPX file in the encoding its XML declaration names', async () => {
+    // Each character of "Café Bäckerei" is one byte in ISO-8859-1 (é E9, ä E4), which isn't UTF-8.
+    expect(await nameOf(walk('ISO-8859-1', ascii('Café Bäckerei')))).toBe('Café Bäckerei');
+    expect(await nameOf(walk('windows-1252', ascii('Café Bäckerei')))).toBe('Café Bäckerei');
+    expect(await nameOf(walk('GB2312', GB))).toBe('中央公园');
+    expect(await nameOf(walk('gbk', GB))).toBe('中央公园');
+  });
+
+  it('decodes as UTF-8 any other file, and one declaring UTF-8, UTF-16 without its mark, or an encoding the browser doesn\'t know', async () => {
+    const utf8 = Array.from(new TextEncoder().encode('Café 中央公园'));
+    for (const enc of [null, 'UTF-8', 'utf8', 'UTF-16', 'x-no-such-encoding']) expect(await nameOf(walk(enc, utf8)), String(enc)).toBe('Café 中央公园');
+    // UTF-8's byte-order mark says UTF-8, whatever the declaration says.
+    expect(await nameOf(walk('ISO-8859-1', utf8, [0xef, 0xbb, 0xbf]))).toBe('Café 中央公园');
+    // An NMEA log is never decoded as anything else.
+    const nmea = `${s('GPTXT,01,01,02,Café')}\r\n${NMEA_TEXT}`;
+    expect(await readText(new File([new TextEncoder().encode(nmea)], 'walk.nmea'))).toBe(nmea);
+  });
+});
 
 /** The scanner's events, as short strings. */
 function events(src: string) {
@@ -228,15 +306,16 @@ describe('NMEA line breaks', () => {
     }
   });
 
-  it('take lines indented with spaces or tabs; anything else before a sentence is still garbage', () => {
+  it('take lines indented with spaces or tabs, and say nothing of printable text before a sentence', () => {
     for (const indent of ['  ', '\t', ' \t ']) {
       const text = SENTENCES.map((l) => indent + l).join('\n') + '\n';
       expect(parseNmea(text).problems, JSON.stringify(indent)).toEqual([]);
       expect(fixes(text)).toEqual(fixes(SENTENCES.join('\n') + '\n'));
     }
+    // Text before the $ changes no sentence: it was reported as stray bytes, though nothing was taken out.
     const junk = SENTENCES.map((l, i) => (i === 3 ? `x ${l}` : l)).join('\n') + '\n';
-    expect(parseNmea(junk).problems).toEqual([{ kind: 'garbage', count: 1, line: 4 }]);
-    expect(parseNmea(junk).cols.n).toBe(6);
+    expect(parseNmea(junk).problems).toEqual([]);
+    expect(fixes(junk)).toEqual(fixes(SENTENCES.join('\n') + '\n'));
   });
 
   it('are each looked for once, not again from every line', () => {
@@ -253,12 +332,12 @@ describe('NMEA line breaks', () => {
 });
 
 describe('NMEA fixes without a usable position', () => {
-  it('count fixes at 0, 0 or off the Earth with the ones without a position', () => {
+  it('leave out a fix off the Earth, and one at 0, 0 far from the track, counting each', () => {
     const zero = s('GNRMC,130500.00,A,0000.00000,N,00000.00000,E,1.0,45.0,140626,,,A,V');
     const north = s('GNRMC,130501.00,A,9530.00000,N,07358.87242,W,1.0,45.0,140626,,,A,V');
     const p = parseNmea([zero, north, rmc(2), ''].join('\n'));
     expect(p.cols.n).toBe(1);
-    expect(p.notes).toContainEqual({ kind: 'void', count: 2 });
+    expect(p.notes.filter((n) => n.kind === 'badPosition' || n.kind === 'nullIsland')).toEqual([{ kind: 'badPosition', count: 1 }, { kind: 'nullIsland', count: 1 }]);
   });
 });
 
@@ -301,6 +380,36 @@ describe('NMEA stray bytes', () => {
   });
 });
 
+describe('NMEA lines without a sentence', () => {
+  const clean = SENTENCES.join('\n') + '\n';
+  /** An AIS message: a sentence that starts with "!", not "$" (here without a payload, so it holds no position). */
+  const ais = `!AIVDM,1,1,,A,,0*${nmeaChecksum('AIVDM,1,1,,A,,0')}`;
+
+  it('are told apart from stray bytes, and printable text before a sentence goes unmentioned', () => {
+    // A serial capture's time before every sentence, an AIS message and a note (no $ on either), and one stray
+    // byte, in the RMC on line 11. Before, all 14 lines counted as lines with stray bytes.
+    const stamped = SENTENCES.map((l, i) => `2026-06-14 13:05:${String(i).padStart(2, '0')}.120 ${i === 8 ? l.slice(0, 20) + '\u0000' + l.slice(20) : l}`);
+    const text = [...stamped.slice(0, 4), ais, ...stamped.slice(4, 8), 'Logging started', ...stamped.slice(8)].join('\n') + '\n';
+    expect(parseNmea(text).problems).toEqual([{ kind: 'garbage', count: 1, line: 11 }, { kind: 'noSentence', count: 2, line: 5 }]);
+    expect(fixes(text)).toEqual(fixes(clean));
+    // A run of NULs (a file padded out past its end) has no $ either.
+    expect(parseNmea(clean + '\u0000'.repeat(64)).problems).toEqual([{ kind: 'noSentence', count: 1, line: 13 }]);
+  });
+
+  it('are counted in words that say what happened, in both languages', () => {
+    expect(problemTitle({ kind: 'noSentence', count: 1, line: 5 })).toBe('1 line skipped');
+    expect(problemTitle({ kind: 'noSentence', count: 2, line: 5 })).toBe('2 lines skipped');
+    expect(problemBody({ kind: 'noSentence', count: 2, line: 5 })).toBe('Starting at line 5, lines with no $ were skipped: every sentence this app reads starts with one.');
+    expect(translate('zh', 'problem.noSentence.title', { n: 2 })).toBe('2 行已跳过');
+    expect(translate('zh', 'problem.noSentence.body', { n: 2, line: 5 })).toBe('从第 5 行开始，没有 $ 的行已跳过：本应用读取的语句都以 $ 开头。');
+  });
+
+  it('leave a checksum failure behind printable text told as one: the text no longer hides it', () => {
+    const text = SENTENCES.map((l, i) => (i === 6 ? `13:05:03 ${l.replace(/\*..$/, '*00')}` : l)).join('\n') + '\n';
+    expect(parseNmea(text).problems).toEqual([{ kind: 'checksum', count: 1, line: 7 }]);
+  });
+});
+
 describe('NMEA fix quality', () => {
   /** One second: RMC with a mode letter and GGA with a fix quality ('' for none). */
   const second = (i: number, q: number | '', mode: string) => [
@@ -309,16 +418,17 @@ describe('NMEA fix quality', () => {
   ];
   const quality = (...seconds: string[][]) => Array.from(parseNmea(seconds.flat().join('\n') + '\n').cols.fixq);
 
-  it('counts estimated, manual and simulated positions as of unknown quality, not as GPS fixes', () => {
-    // GGA quality 6 (estimated, dead reckoning), 7 (entered by hand) and 8 (simulated); 1 is a GPS fix.
-    expect(quality(second(0, 6, 'A'), second(1, 7, 'A'), second(2, 8, 'A'), second(3, 1, 'A'))).toEqual([0, 0, 0, 1]);
+  it('labels estimated, hand-entered and simulated positions as the file does, not as GPS fixes', () => {
+    // GGA quality 6 (estimated, dead reckoning), 7 (entered by hand) and 8 (simulated): fix types 3, 4 and 5; 1 is a
+    // GPS fix. They were of unknown quality (0); the file says what they are.
+    expect(quality(second(0, 6, 'A'), second(1, 7, 'A'), second(2, 8, 'A'), second(3, 1, 'A'))).toEqual([3, 4, 5, 1]);
     // The RMC modes E, M and S say the same.
-    expect(quality(second(0, '', 'E'), second(1, '', 'M'), second(2, '', 'S'), second(3, '', 'A'))).toEqual([0, 0, 0, 1]);
-    // Whichever of the two sentences says so.
-    expect(quality(second(0, 1, 'E'), second(1, 2, 'S'), second(2, 2, 'D'))).toEqual([0, 0, 2]);
-    // They are positions all the same: kept, without a fix quality to color by.
+    expect(quality(second(0, '', 'E'), second(1, '', 'M'), second(2, '', 'S'), second(3, '', 'A'))).toEqual([3, 4, 5, 1]);
+    // Whichever of the two sentences says so (GGA first).
+    expect(quality(second(0, 1, 'E'), second(1, 2, 'S'), second(2, 2, 'D'))).toEqual([3, 5, 2]);
+    // They are positions all the same: kept, with their own fix type to color by.
     const p = parseNmea(second(0, 6, 'E').join('\n') + '\n');
     expect(p.cols.n).toBe(1);
-    expect(p.fields).not.toContain('fix');
+    expect(p.fields).toContain('fix');
   });
 });

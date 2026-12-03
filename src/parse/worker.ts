@@ -22,3 +22,6 @@ self.addEventListener('message', async (e: MessageEvent<Job>) => {
     post({ id, res: { ok: false, file: file.name, error: 'unreadable' } }, []);
   }
 });
+
+// Loaded: from here on a failure is this worker crashing on a file, not its code failing to load (see client.ts).
+post({ ready: true }, []);

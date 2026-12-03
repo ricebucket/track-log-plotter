@@ -18,6 +18,7 @@
 import { describe, expect, it } from 'vitest';
 import { clockShift, combineTracks, MIN_ERROR_M, recombine, Use, type ComboTrack } from '../../src/combine/combine';
 import { parseText } from '../../src/parse/index';
+import { median } from '../../src/derive/geo';
 import type { LoadedTrack } from '../../src/model/types';
 import { load } from '../helpers/fixtures';
 
@@ -475,7 +476,12 @@ function differs(c: ComboTrack, apart: boolean, old: ReturnType<typeof finish>):
   old.use.forEach((u, k) => check(`use ${k}`, c.combo.use[k], u));
   old.srcLat.forEach((v, k) => check(`srcLat ${k}`, c.combo.srcLat[k], v));
   old.srcLon.forEach((v, k) => check(`srcLon ${k}`, c.combo.srcLon[k], v));
-  check('clockS', s.map((x) => x.clockS), old.clockS); check('typicalM', s.map((x) => x.typicalM), old.typicalM); check('share', s.map((x) => x.share), old.share);
+  // A typical error the logs share too little time to measure now reads NaN, where the copy gave the floor the log is
+  // still weighted by (0.5 m, or 1 m for one of three meeting neither other). And it is shown at the log's middle
+  // accuracy factor (since 2026-12-01), where the copy gave it at factor 1: the copy's times that median.
+  const mid = s.map((x) => { const m = median(x.track.derived.accuracy); return m > 0 ? m : 1; });
+  const typical = s.map((x, k) => (Number.isNaN(x.typicalM) && (old.typicalM[k] === MIN_ERROR_M || old.typicalM[k] === 1) ? old.typicalM[k] * mid[k] : x.typicalM));
+  check('clockS', s.map((x) => x.clockS), old.clockS); check('typicalM', typical, old.typicalM.map((m, k) => m * mid[k])); check('share', s.map((x) => x.share), old.share);
   if (JSON.stringify(c.combo.eleOffset) !== JSON.stringify(old.eleOffset)) out.push(`eleOffset: ${JSON.stringify(c.combo.eleOffset)} now, ${JSON.stringify(old.eleOffset)} before`);
   if (apart !== old.apart) out.push(`apart: ${apart} now, ${old.apart} before`);
   return out;
