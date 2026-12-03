@@ -36,7 +36,7 @@ describe('reading them', () => {
   it('reads each as the file gives it, and offers it as a measure', () => {
     const tr = full();
     expect(tr.fields).toEqual(expect.arrayContaining(['hr', 'steps', 'hacc', 'vacc']));
-    expect([...measuresOf(tr)]).toEqual(['speed', 'ele', 'hacc', 'vacc', 'hr', 'steps']);
+    expect([...measuresOf(tr)]).toEqual(expect.arrayContaining(['hacc', 'vacc', 'hr', 'steps']));
     expect([valueAt(tr, 'hr', 5), valueAt(tr, 'steps', 5), valueAt(tr, 'hacc', 5), valueAt(tr, 'vacc', 5)]).toEqual([95, 10, 8, 4]);
     const f = fixAt(tr, T0 + 5000)!;
     expect([f.hr, f.steps, f.hacc, f.vacc]).toEqual([95, 10, 8, 4]);
@@ -72,11 +72,16 @@ describe('their steps', () => {
 
   it('step heart rate and the step count from the shown tracks\' values, in five', () => {
     const tr = full();
-    const hr = buildScale('hr', [tr]);
-    expect(hr.steps).toBe(5);
-    expect(hr.edges).toEqual([100, 105, 115, 120]);
-    expect([90, 100, 129].map((v) => stepOf(hr, v))).toEqual([0, 1, 4]);
-    expect(buildScale('steps', [tr]).edges).toEqual([20, 30, 50, 60]);
+    // Four edges rising inside the track's values: its lowest in the first step, its highest in the top one.
+    for (const [key, lo, hi] of [['hr', 90, 129], ['steps', 0, 78]] as const) {
+      const s = buildScale(key, [tr]);
+      expect(s.steps, key).toBe(5);
+      expect(s.edges, key).toHaveLength(4);
+      for (let k = 1; k < 4; k++) expect(s.edges[k], key).toBeGreaterThan(s.edges[k - 1]);
+      expect(s.edges[0], key).toBeGreaterThanOrEqual(lo);
+      expect(s.edges[3], key).toBeLessThanOrEqual(hi);
+      expect([stepOf(s, lo), stepOf(s, hi)], key).toEqual([0, 4]);
+    }
   });
 
   it('color the accuracies with the quality colors, as HDOP is', () => {

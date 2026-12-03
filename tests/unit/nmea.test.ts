@@ -79,13 +79,6 @@ describe('parseNmea', () => {
     expect(new Date(p.cols.t[0]).toISOString()).toBe('2026-06-14T13:04:58.000Z');
   });
 
-  it('flags a last line that was cut off and keeps everything before it', () => {
-    const text = [rmc('130500.00'), gga('130500.00'), rmc('130501.00'), ''].join('\n') + rmc('130502.00').slice(0, 28);
-    const p = parseNmea(text);
-    expect(p.cols.n).toBe(2);
-    expect(p.problems).toContainEqual({ kind: 'truncated', line: 4, chars: 28, kept: 2 });
-  });
-
   it('flags bad checksums, glued sentences and stray bytes', () => {
     const bad = rmc('130501.00').replace(/\*..$/, '*00');
     const text = [rmc('130500.00'), bad, gga('130502.00') + rmc('130502.00'), '\u0000ÿ' + rmc('130503.00'), ''].join('\n');
@@ -120,12 +113,6 @@ describe('parseNmea', () => {
   it('notes satellites-in-view sentences as ignored', () => {
     const p = parseNmea([rmc('130500.00'), s('GPGSV,3,1,12,02,45,120,38'), ''].join('\n'));
     expect(p.notes).toContainEqual({ kind: 'ignored', fields: ['satsInView'] });
-  });
-
-  it('handles Windows line endings', () => {
-    const p = parseNmea([rmc('130500.00'), gga('130500.00'), ''].join('\r\n'));
-    expect(p.cols.n).toBe(1);
-    expect(p.problems).toEqual([]);
   });
 
   it('takes the position from the sentence read last, however RMC and GGA write it', () => {

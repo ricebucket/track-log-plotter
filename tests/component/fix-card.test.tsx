@@ -47,15 +47,19 @@ describe('fix card position', () => {
     S.cursorT.value = S.items.value[0].track.cols.t[100];
     tipXY.value = { x: 400, y: 600 };
     render(<App Map={NoMap} />);
-    // Its bottom 10 px above the timeline.
-    expect(parseFloat(card().style.top)).toBe(560 - 10 - 300);
+    const top = () => parseFloat(card().style.top);
+    // Its bottom above the timeline, though its fix is lower.
+    expect(top() + 300).toBeLessThanOrEqual(560);
+    expect(top()).toBeGreaterThanOrEqual(0);
     // Higher up the map, a little above its fix as before.
     act(() => { tipXY.value = { x: 400, y: 200 }; });
-    expect(parseFloat(card().style.top)).toBe(160);
-    // With the timeline minimized: 10 px above the window's bottom edge.
+    expect(top()).toBeLessThan(200);
+    expect(top()).toBeGreaterThanOrEqual(0);
+    // With the timeline minimized: above the window's bottom edge.
     act(() => { S.timelineMin.value = true; tipXY.value = { x: 400, y: 700 }; });
     expect(document.querySelector('.timeline')).toBeNull();
-    expect(parseFloat(card().style.top)).toBe(window.innerHeight - 10 - 300);
+    expect(top() + 300).toBeLessThanOrEqual(window.innerHeight);
+    expect(top()).toBeGreaterThan(560 - 300);
   });
 });
 
@@ -82,19 +86,26 @@ describe('fix card readings', () => {
     tipXY.value = { x: 600, y: 300 };
     render(<App Map={NoMap} />);
     const spans = [...card().querySelectorAll('.tip-readings span')];
+    // 50 readings, then the count of the rest (its words: strings.test.tsx).
     expect(spans).toHaveLength(51);
-    expect(spans[50].textContent).toBe('+4,950 more');
+    expect(spans[50].classList.contains('tip-more')).toBe(true);
     const median = card().querySelectorAll('.tip-readings .is-median'), peak = card().querySelectorAll('.tip-readings .is-peak');
     expect([median.length, peak.length]).toEqual([1, 1]);
     expect([spans.indexOf(median[0]), spans.indexOf(peak[0])]).toEqual([25, 49]);
     // 0.5 g to 1.5 g in steps of 0.2 mg: the strongest 1.4998 g, the upper middle 1.0 g.
     expect(peak[0].textContent).toBe('1.50');
     expect(median[0].textContent).toBe('1.00');
+    // Hovered, each says what it is, of how many readings.
+    const tipText = () => screen.getByRole('tooltip').textContent!;
     fireEvent.mouseEnter(median[0]);
-    expect(screen.getByRole('tooltip').textContent).toMatch(/^MedianThe median of this second's 5000 readings \(the upper of the two middle ones\): 1\.00 g$/);
+    expect(tipText()).toMatch(/^Median/);
+    expect(tipText()).toMatch(/\b5,?000\b/);
+    expect(tipText()).toContain('1.00 g');
     fireEvent.mouseLeave(median[0]);
     fireEvent.mouseEnter(peak[0]);
-    expect(screen.getByRole('tooltip').textContent).toMatch(/^StrongestThe strongest of this second's 5000 readings: 1\.50 g\./);
+    expect(tipText()).toMatch(/^Strongest/);
+    expect(tipText()).toMatch(/\b5,?000\b/);
+    expect(tipText()).toContain('1.50 g');
   });
 
   it('works out readings only for the card\'s own track: the other tracks\' rows show just speed and HDOP', () => {

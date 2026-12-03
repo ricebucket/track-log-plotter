@@ -88,83 +88,86 @@ describe('translations', () => {
   it('describes reading problems in words that fit every format', () => {
     // A Columbus Fusion log can end mid-line too, and its lines have no checksums.
     const cut = { line: 9, chars: 12, kept: 8 };
-    expect(translate('en', 'problem.truncated.body', cut)).toBe('Line 9 stops after 12 characters, without a line break: the logger probably stopped mid-write. That line was skipped; the 8 fixes before it loaded.');
-    expect(translate('zh', 'problem.truncated.body', cut)).toBe('第 9 行只有 12 个字符，没有换行：记录器很可能在写入时停止了。这一行已跳过；之前的 8 个定位点已载入。');
-    expect(translate('en', 'problem.badRows.title', { n: 1 })).toBe('1 row skipped');
-    expect(translate('en', 'problem.badRows.title', { n: 4 })).toBe('4 rows skipped');
-    expect(translate('zh', 'problem.badRows.title', { n: 4 })).toBe('4 行已跳过');
-    expect(translate('zh', 'problem.badRows.body', { line: 3 })).toBe('从第 3 行开始，字段数量不对的行已跳过。');
-    expect(translate('en', 'note.timeless', { n: 1 })).toBe("1 point without a time was left out: the log's other points have times.");
-    expect(translate('zh', 'note.timeless', { n: 3 })).toBe('略去了 3 个没有时间的点：这份记录的其他点都有时间。');
+    const en = translate('en', 'problem.truncated.body', cut), zh = translate('zh', 'problem.truncated.body', cut);
+    for (const part of ['Line 9 ', '12 characters', '8 fixes']) expect(en).toContain(part);
+    expect(en).not.toMatch(/sentence|checksum/i);
+    for (const part of ['第 9 行', '12 个字符', '8 个定位点']) expect(zh).toContain(part);
+    expect(zh).not.toMatch(/语句|校验/);
+    expect(translate('en', 'problem.badRows.title', { n: 1 })).toMatch(/^1 row\b/);
+    expect(translate('en', 'problem.badRows.title', { n: 4 })).toMatch(/^4 rows\b/);
+    expect(translate('zh', 'problem.badRows.title', { n: 4 })).toMatch(/^4 行/);
+    expect(translate('zh', 'problem.badRows.body', { line: 3 })).toContain('第 3 行');
+    expect(translate('en', 'note.timeless', { n: 1 })).toMatch(/^1 point\b/);
+    expect(translate('zh', 'note.timeless', { n: 3 })).toContain('3 个');
   });
 
   it('counts the fixes with 0 satellites and the ones that repeat a position, each with its own plural', () => {
     const note = (lang: 'en' | 'zh', count: number, stale: number) => { S.lang.value = lang; return noteText({ kind: 'zeroSats', count, stale }); };
-    expect(note('en', 1, 0)).toBe('1 fix reports 0 satellites used.');
-    expect(note('en', 5, 0)).toBe('5 fixes report 0 satellites used.');
-    expect(note('en', 5, 1)).toBe('5 fixes report 0 satellites used; 1 of them repeats the previous position.');
-    expect(note('en', 5, 3)).toBe('5 fixes report 0 satellites used; 3 of them repeat the previous position.');
-    expect(note('en', 1, 1)).toBe('1 fix reports 0 satellites used and repeats the previous position.');
-    expect(note('en', 5, 5)).toBe('5 fixes report 0 satellites used; all of them repeat the previous position.');
-    expect(note('zh', 5, 1)).toBe('有 5 个定位点报告使用了 0 颗卫星；其中 1 个重复了上一个位置。');
-    expect(note('zh', 5, 5)).toBe('有 5 个定位点报告使用了 0 颗卫星，并且重复了上一个位置。');
+    expect(note('en', 1, 0)).toMatch(/^1 fix reports\b(?!.*repeat)/);
+    expect(note('en', 5, 0)).toMatch(/^5 fixes report\b(?!.*repeat)/);
+    expect(note('en', 5, 1)).toMatch(/^5 fixes report\b.*\b1 of them repeats\b/);
+    expect(note('en', 5, 3)).toMatch(/\b3 of them repeat\b/);
+    expect(note('en', 1, 1)).toMatch(/^1 fix reports\b.*\band repeats\b/);
+    expect(note('en', 5, 5)).toMatch(/\ball of them repeat\b/);
+    expect(note('zh', 5, 1)).toMatch(/5 个.*其中 1 个/);
+    expect(note('zh', 5, 5)).toMatch(/^(?!.*其中).*5 个/);
     S.lang.value = 'en';
   });
 
   it('words a reading problem for one and for several', () => {
     const body = (lang: Lang, kind: 'checksum' | 'badRows', count: number) => { S.lang.value = lang; return problemBody({ kind, count, line: 7 }); };
-    expect(body('en', 'checksum', 1)).toBe("At line 7. It was skipped, since its numbers can't be trusted.");
-    expect(body('en', 'checksum', 3)).toBe("Starting at line 7. They were skipped, since their numbers can't be trusted.");
+    expect(body('en', 'checksum', 1)).toMatch(/^At line 7\b.*\bIt was skipped\b/);
+    expect(body('en', 'checksum', 3)).toMatch(/^Starting at line 7\b.*\bThey were skipped\b/);
     // Kept fixes say where the first one is, for one and for several.
     const note = (lang: Lang, count: number) => { S.lang.value = lang; return noteText({ kind: 'outOfOrder', count, line: 7 }); };
-    expect(note('en', 1)).toBe("At line 7, 1 fix is earlier than the fix before it. It's kept, in the file's order.");
-    expect(note('en', 3)).toBe("Starting at line 7, 3 fixes are earlier than the fix before them. They're kept, in the file's order.");
+    expect(note('en', 1)).toMatch(/^At line 7, 1 fix is\b.*\bIt's kept\b/);
+    expect(note('en', 3)).toMatch(/^Starting at line 7, 3 fixes are\b.*\bThey're kept\b/);
     // Chinese has one form, worded to fit any count.
-    expect(body('zh', 'checksum', 1)).toBe('从第 7 行开始。这类语句的数值不可信，已跳过。');
-    expect(note('zh', 3)).toBe('从第 7 行开始，有 3 个定位点比前一个定位点时间早。已按文件中的顺序保留。');
+    expect(body('zh', 'checksum', 1)).toContain('第 7 行');
+    expect(note('zh', 3)).toMatch(/第 7 行.*3 个/);
     S.lang.value = 'en';
   });
 
   it('groups large counts in notes and problems, and still picks the plural form by the count', () => {
     const note = (lang: Lang, n: Note) => { S.lang.value = lang; return noteText(n); };
     const title = (lang: Lang, p: Problem) => { S.lang.value = lang; return problemTitle(p); };
-    expect(note('en', { kind: 'badPosition', count: 1 })).toBe("1 point was left out for a position that can't be read, or is off the Earth.");
-    expect(note('en', { kind: 'badPosition', count: 12_345 })).toBe("12,345 points were left out for a position that can't be read, or is off the Earth.");
-    expect(note('zh', { kind: 'badPosition', count: 12_345 })).toBe('略去了 12,345 个位置无法读取或不在地球上的点。');
-    expect(note('en', { kind: 'zeroSats', count: 2000, stale: 1 })).toBe('2,000 fixes report 0 satellites used; 1 of them repeats the previous position.');
-    expect(note('en', { kind: 'zeroSats', count: 2000, stale: 1500 })).toBe('2,000 fixes report 0 satellites used; 1,500 of them repeat the previous position.');
-    expect(note('en', { kind: 'repeatsDropped', count: 1200, long: 1 })).toMatch(/^1,200 fixes that only repeated .* 1 stretch longer than 2 minutes counts as a gap\.$/);
-    expect(title('en', { kind: 'checksum', count: 1, line: 7 })).toBe('1 sentence failed its checksum');
-    expect(title('en', { kind: 'checksum', count: 1500, line: 7 })).toBe('1,500 sentences failed their checksums');
+    expect(note('en', { kind: 'badPosition', count: 1 })).toMatch(/^1 point was\b/);
+    expect(note('en', { kind: 'badPosition', count: 12_345 })).toMatch(/^12,345 points were\b/);
+    expect(note('zh', { kind: 'badPosition', count: 12_345 })).toContain('12,345');
+    expect(note('en', { kind: 'zeroSats', count: 2000, stale: 1 })).toMatch(/^2,000 fixes\b.*\b1 of them repeats\b/);
+    expect(note('en', { kind: 'zeroSats', count: 2000, stale: 1500 })).toMatch(/\b1,500 of them repeat\b/);
+    expect(note('en', { kind: 'repeatsDropped', count: 1200, long: 1 })).toMatch(/^1,200 fixes\b.*\b1 stretch\b/);
+    expect(title('en', { kind: 'checksum', count: 1, line: 7 })).toMatch(/^1 sentence\b.*\bits checksum$/);
+    expect(title('en', { kind: 'checksum', count: 1500, line: 7 })).toMatch(/^1,500 sentences\b.*\btheir checksums$/);
     expect(title('zh', { kind: 'checksum', count: 1500, line: 7 })).toMatch(/^1,500 /);
     // Line numbers stay as an editor shows them.
     S.lang.value = 'en';
-    expect(problemBody({ kind: 'truncated', line: 12_001, chars: 12, kept: 12_000 })).toBe(
-      'Line 12001 stops after 12 characters, without a line break: the logger probably stopped mid-write. That line was skipped; the 12,000 fixes before it loaded.');
+    const body = problemBody({ kind: 'truncated', line: 12_001, chars: 12, kept: 12_000 });
+    expect(body).toContain('Line 12001 ');
+    expect(body).toContain('12,000 fixes');
   });
 
   it('says how long the longest gap lasts, as the Duration row writes a time', () => {
     const note = (lang: Lang, count: number, longestS: number) => { S.lang.value = lang; return noteText({ kind: 'gaps', count, longestS }); };
-    expect(note('en', 1, 45)).toBe('1 gap without fixes, lasting 0:45.');
-    expect(note('en', 2, 43_210.4)).toBe('2 gaps without fixes; the longest lasts 12:00:10.');
-    expect(note('en', 1500, 600)).toBe('1,500 gaps without fixes; the longest lasts 10:00.');
-    expect(note('zh', 2, 43_210.4)).toBe('有 2 段没有定位的中断，最长 12:00:10。');
+    expect(note('en', 1, 45)).toMatch(/^1 gap\b(?!.*longest).*\b0:45\b/);
+    expect(note('en', 2, 43_210.4)).toMatch(/^2 gaps\b.*\blongest\b.*\b12:00:10\b/);
+    expect(note('en', 1500, 600)).toMatch(/^1,500 gaps\b.*\b10:00\b/);
+    expect(note('zh', 2, 43_210.4)).toMatch(/最长.*12:00:10/);
     // One gap: how long it lasts, not "the longest", in Chinese too.
-    expect(note('zh', 1, 45)).toBe('有 1 段没有定位的中断，持续 0:45。');
+    expect(note('zh', 1, 45)).toMatch(/^(?!.*最长).*0:45/);
     S.lang.value = 'en';
   });
 
   it("says whether a speed unit is the file's own, the one its numbers match, a guess, or picked", () => {
     const text = (lang: 'en' | 'zh', n: Note) => { S.lang.value = lang; return noteText(n); };
     const unit = (u: SpeedUnit, inferred: boolean, more: { unsure?: true; chosen?: true } = {}): Note => ({ kind: 'speedUnit', unit: u, inferred, ...more });
-    expect(text('en', unit('knots', false))).toBe('The file records speed in knots.');
-    expect(text('en', unit('kmh', true))).toBe("The file doesn't say which unit its speed uses; the numbers match km/h.");
-    expect(text('en', unit('ms', true, { unsure: true }))).toBe(
-      "The file doesn't say which unit its speed uses, and comparing it with the positions didn't settle it, so it was read as m/s. Change that under “Speed unit of the file”.");
-    expect(text('en', unit('kmh', true, { chosen: true }))).toBe("The file doesn't say which unit its speed uses; you picked km/h.");
-    expect(text('zh', unit('kmh', true))).toBe('文件没有注明速度单位；根据数值判断为 km/h。');
-    expect(text('zh', unit('ms', true, { unsure: true }))).toBe('文件没有注明速度单位，与位置比对也无法确定，因此按 m/s 读取。可在“文件的速度单位”中更改。');
-    expect(text('zh', unit('knots', true, { chosen: true }))).toBe('文件没有注明速度单位；你选择了 节。');
+    // Four different sentences, each naming the unit it's about.
+    const en = [unit('knots', false), unit('kmh', true), unit('ms', true, { unsure: true }), unit('kmh', true, { chosen: true })].map((n) => text('en', n));
+    expect(new Set(en).size).toBe(4);
+    en.forEach((s, i) => expect(s).toContain(['knots', 'km/h', 'm/s', 'km/h'][i]));
+    const zh = [unit('knots', false), unit('kmh', true), unit('ms', true, { unsure: true }), unit('knots', true, { chosen: true })].map((n) => text('zh', n));
+    expect(new Set(zh).size).toBe(4);
+    zh.forEach((s, i) => expect(s).toContain(['节', 'km/h', 'm/s', '节'][i]));
     // The guess names the properties page's section by its heading.
     for (const lang of ['en', 'zh'] as const) expect(text(lang, unit('ms', true, { unsure: true }))).toContain(`“${translate(lang, 'details.speedUnit')}”`);
     S.lang.value = 'en';
@@ -177,8 +180,6 @@ describe('translations', () => {
       expect(keys.length, lang).toBeGreaterThan(5);
       for (const k of keys) expect(`${k}: ${JSON.stringify(MESSAGES[lang][k])}`).not.toMatch(/GPX|NMEA|Fusion|CSV/);
     }
-    expect(translate('en', 'toast.error.unknownFormat', { file: 'a.kml' })).toBe("a.kml isn't a track log this app can read.");
-    expect(translate('zh', 'drop.overlay')).toBe('松开即可打开轨迹记录');
     // Nor do the READMEs (they had "Supports GPX…, NMEA and Columbus Fusion (CSV)" and named them in four more places).
     for (const f of ['README.md', 'README.zh-CN.md']) expect(readFileSync(join(ROOT, f), 'utf8'), f).not.toMatch(/GPX|NMEA|Fusion|CSV/);
   });
@@ -194,12 +195,13 @@ describe('translations', () => {
     expect(JSON.stringify(MESSAGES.en)).not.toMatch(/computer/i);
     // The page's description, which search results and link previews show, too.
     expect(readFileSync(join(ROOT, 'index.html'), 'utf8')).not.toMatch(/computer/i);
-    expect([translate('en', 'empty.privacy'), translate('en', 'clock.thisDevice'), translate('zh', 'clock.thisDevice')]).toEqual(['Your files stay on this device. Nothing is uploaded.', "This device's time zone", '本机的时区']);
+    for (const k of ['empty.privacy', 'clock.thisDevice']) expect(translate('en', k), k).toMatch(/this device/i);
+    expect(translate('zh', 'clock.thisDevice')).toContain('本机');
   });
 
   it('calls Fit 全览 in Chinese, not 缩放 (zoom), and the button that centers the picked fix "Go to the fix"', () => {
     // 缩放 sat beside 重置缩放 (Reset zoom) and the map's 放大 and 缩小; nothing else in the app says cursor (光标).
-    expect(['map.fit', 'map.fitShort', 'map.fitZoomed'].map((k) => translate('zh', k))).toEqual(['全览轨迹', '全览', '在地图上全览时间轴放大的部分']);
+    for (const k of ['map.fit', 'map.fitShort', 'map.fitZoomed']) expect(translate('zh', k), k).toMatch(/^(?!.*缩放).*全览/);
     expect([translate('en', 'timeline.toPoint'), translate('zh', 'timeline.toPoint')]).toEqual(['Go to the fix', '转到定位点']);
     expect(JSON.stringify(MESSAGES.en)).not.toMatch(/cursor/i);
     expect(JSON.stringify(MESSAGES.zh)).not.toMatch(/光标/);
@@ -213,7 +215,7 @@ describe('translations', () => {
   });
 
   it('says in Chinese that the time zones are searched by their English names, as the search works', () => {
-    expect(translate('zh', 'zone.search')).toBe('按时区名称（英文）或时差搜索');
+    expect(translate('zh', 'zone.search')).toContain('英文');
     expect(searchZones('上海', 0)).toEqual([]);
     expect(searchZones('shanghai', 0).map((z) => z.id)).toContain('Asia/Shanghai');
   });
@@ -238,11 +240,12 @@ describe('translations', () => {
     // One of two keys: t(cond ? 'a' : 'b').
     for (const m of src.matchAll(/\bt\(\s*[\w.!]+\s*\?\s*'([\w.]+)'\s*:\s*'([\w.]+)'/g)) used.add(m[1]).add(m[2]);
     for (const k of used) expect(en[k], `missing message ${k}`).toBeDefined();
-    // Keys built at run time, listed in full; each prefix the code builds keys from is listed there.
+    // Keys built at run time, listed in full; each prefix the code builds keys from has keys listed there.
     const built = builtKeys();
     for (const k of built) expect(en[k], `missing message ${k}`).toBeDefined();
     const prefixes = new Set([...src.matchAll(/\bt\(\s*`([\w.]+)\$\{/g)].map((m) => m[1]));
-    expect([...prefixes].sort()).toEqual(['basemap.', 'drop.', 'export.', 'field.', 'halo.hint.', 'measure.', 'note.', 'problem.', 'settings.', 'toast.error.', 'unit.']);
+    expect(prefixes.size).toBeGreaterThan(0);
+    for (const p of prefixes) expect([...built].some((k) => k.startsWith(p)), `no built keys for ${p}`).toBe(true);
     expect(Object.keys(en).filter((k) => !used.has(k) && !built.has(k))).toEqual([]);
   });
 

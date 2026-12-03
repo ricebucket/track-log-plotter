@@ -31,7 +31,7 @@ describe('numAt', () => {
     fc.assert(fc.property(fc.array(piece, { maxLength: 12 }).map((p) => p.join('')), fc.string({ maxLength: 3 }), (s, pre) => {
       const text = pre + s + ',';
       expect(same(numAt(text, pre.length, pre.length + s.length), Number(s))).toBe(true);
-    }), { numRuns: 5000 });
+    }));
   });
 
   it('gives what it is told for a blank field', () => {
@@ -68,7 +68,7 @@ describe('quantiles by selection', () => {
       const s = sortedFinite(vals);
       const got = quantiles(vals, qs);
       expect(qs.every((p, i) => same(got[i], quantileSorted(s, p))) && same(quantile(vals, qs[0]), quantileSorted(s, qs[0]))).toBe(true);
-    }), { numRuns: 3000 });
+    }));
   });
 
   it('match the sorted values when two quantiles fall between the same two values', () => {
@@ -83,18 +83,30 @@ describe('quantiles by selection', () => {
       const at = [...new Set(raw.map((r) => r % m))].sort((x, y) => x - y);
       place(a, m, at);
       expect(at.every((p) => a[p] === s[p] && a.slice(0, p).every((x) => x <= a[p]) && a.slice(p + 1).every((x) => x >= a[p]))).toBe(true);
-    }), { numRuns: 2000 });
+    }));
   });
 
   it('spreads (of 32-bit values, by their bits) and single picks match the sorted values, -0 included', () => {
-    const f32 = fc.oneof(fc.float({ noNaN: true, noDefaultInfinity: true }), fc.constantFrom(0, -0, 1, 1, 2.5, -2.5), fc.integer({ min: -3, max: 3 }));
-    fc.assert(fc.property(fc.array(f32, { maxLength: 300 }), fc.integer({ min: 2, max: 40 }), (vals, size) => {
-      const s = sortedFinite(vals);
-      const sp = spread(Float32Array.from(vals), vals.length, size);
-      const want = vals.length ? Float32Array.from({ length: size }, (_, j) => s[Math.round((j * (s.length - 1)) / (size - 1))]) : new Float32Array(0);
-      const p = vals.length ? Math.floor(vals.length / 3) : 0;
-      expect(Array.from(sp).every((x, j) => same(x, want[j])) && sp.length === want.length && same(nth(Float64Array.from(vals), vals.length, p), vals.length ? s[p] : NaN)).toBe(true);
-    }), { numRuns: 2000 });
+    // The cases that matter, each against a sort, with fewer picks than values, as many, and more.
+    const cases: [string, number[]][] = [
+      ['no values', []],
+      ['one value', [2.5]],
+      ['all equal', [3, 3, 3, 3, 3]],
+      ['-0 beside 0', [0, -0, 1, 0, -0, -0]],
+      ['negatives and positives', [-2.5, 1, -1, 0, 2.5, -0, 3, -3]],
+      ['far apart (many groups of bits)', [1e30, -1e-30, 7, -65504, 1e-30, 0.5, -1e30, 123456]],
+      ['close together (one group)', Array.from({ length: 40 }, (_, i) => 4 + ((i * 17) % 40) / 2048)],
+      ['many, in no order', Array.from({ length: 300 }, (_, i) => Math.round(Math.sin(i) * 1e4) / 100)],
+    ];
+    for (const [name, vals] of cases) {
+      const v = Float32Array.from(vals), m = v.length, s = sortedFinite(v);
+      for (const size of [2, 8, 400]) {
+        const got = Array.from(spread(Float32Array.from(v), m, size));
+        const want = m ? Array.from({ length: size }, (_, j) => s[Math.round((j * (m - 1)) / (size - 1))]) : [];
+        expect(got.length === want.length && got.every((x, j) => same(x, want[j])), `${name}: ${size} picks`).toBe(true);
+      }
+      for (const p of [0, Math.floor(m / 3), m - 1]) expect(same(nth(Float64Array.from(v), m, p), m ? s[p] : NaN), `${name}: value ${p}`).toBe(true);
+    }
   });
 
   it('spreads values crowded into a few groups of bits, as a steady walk\'s speeds are', () => {

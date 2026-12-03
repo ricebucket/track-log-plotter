@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as S from '../../src/state/store';
+import { LOAD_LIMIT } from '../../src/state/logic';
 import { load } from '../helpers/fixtures';
 
 beforeEach(() => S.resetForTests());
@@ -30,8 +31,9 @@ describe('store', () => {
     expect(S.picker.value).toBeNull();
     S.addLoaded([load('central-park-loop-vendor.gpx'), load('central-park-loop-motion.csv')]);
     expect(S.selected.value!.id).toBe('C');
-    S.addLoaded(Array.from({ length: 6 }, () => load('roosevelt-island-run.gpx')));
-    expect([S.items.value.length, S.selected.value!.id]).toEqual([10, 'E']);
+    // Up to the load limit.
+    S.addLoaded(Array.from({ length: LOAD_LIMIT - S.items.value.length }, () => load('roosevelt-island-run.gpx')));
+    expect([S.items.value.length, S.selected.value!.id]).toEqual([LOAD_LIMIT, 'E']);
     // A file turned away at the load limit adds nothing, so the selection stays.
     S.addLoaded([load('central-park-loop.nmea')]);
     expect([S.skippedCount.value, S.selected.value!.id]).toEqual([1, 'E']);
@@ -80,7 +82,7 @@ describe('store', () => {
     const b = load('central-park-loop-vendor.gpx');
     const c = load('roosevelt-island-run.gpx');
     S.addLoaded([a, b, c]);
-    expect(S.offsets.value).toEqual({ A: 0, B: 0, C: a.derived.stats.start - c.derived.stats.start });
+    // The offsets themselves: logic.test.ts ("alignment").
     S.seek('C', c.derived.stats.start);
     expect(S.cursorT.value).toBe(a.derived.stats.start);
     expect(S.trackTime('C', S.cursorT.value!)).toBe(c.derived.stats.start);

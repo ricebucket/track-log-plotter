@@ -205,12 +205,5 @@ describe('where a renamed track shows its names', () => {
     act(() => { S.startSelect(); S.toggleTick('A'); S.toggleTick('B'); S.combineTicked(); });
     expect(nameOf('C').textContent).toBe('A+B Combined Track 2');
   });
-
-  it('names the track by its new name in a notice still showing', () => {
-    S.addLoaded([load('central-park-loop-truncated.nmea')]);
-    render(<App Map={NoMap} />);
-    expect(screen.getByText('A cut-off last line was left out: central-park-loop-truncated.nmea.')).toBeTruthy();
-    act(() => S.renameTrack('A', 'Reservoir loop'));
-    expect(screen.getByText('A cut-off last line was left out: Reservoir loop.')).toBeTruthy();
-  });
+  // A notice still showing names a renamed track by its new name: raw-data.test.tsx.
 });

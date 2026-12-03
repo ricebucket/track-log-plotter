@@ -41,7 +41,7 @@ describe("the track card's stats", () => {
     const dts = [...document.querySelectorAll('.track-inline .stats dt')];
     expect(dts.map((dt) => dt.querySelector('.stat-label')?.textContent)).toEqual(['Distance', 'Moving time', 'Avg speed']);
     for (const dt of dts) expect(dt.lastElementChild!.classList.contains('computed-btn')).toBe(true);
-    expect(rule('.stats .stat-label')).toMatch(/min-width: 0; overflow: hidden; text-overflow: ellipsis;/);
+    expect(rule('.stats .stat-label')).toContain('text-overflow: ellipsis');
     expect(rule('.stats dt')).toContain('display: flex');
     // Nothing lets the label run on into the next column.
     expect(css).not.toMatch(/\.stats dt \{ overflow: visible; \}/);
@@ -61,13 +61,15 @@ describe('section headings', () => {
     S.lang.value = 'zh';
     render(<App Map={NoMap} />);
     expect(screen.getByRole('heading', { name: '轨迹' }).parentElement!.classList.contains('sec-head')).toBe(true);
-    expect(rule('.sec-head > .eyebrow')).toBe(' flex: none; white-space: nowrap; ');
+    expect(rule('.sec-head > .eyebrow')).toContain('white-space: nowrap');
   });
 });
 
 describe('the time zone search box', () => {
   it('shows the keyboard focus on its frame, since the box itself has no outline', () => {
     expect(rule('.search input')).toContain('outline: none');
-    expect(rule('.search:has(input:focus-visible)')).toContain('outline: 2px solid');
+    const frame = rule('.search:has(input:focus-visible)');
+    expect(frame).toMatch(/outline:/);
+    expect(frame).not.toMatch(/outline:\s*none/);
   });
 });

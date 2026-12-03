@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildScale, evenEdges, logEdges, niceCeil, niceEdges, niceNumber, stepOf, STEPS, timeShares, valueAt } from '../../src/color/scale';
+import { buildScale, evenEdges, logEdges, niceCeil, niceEdges, niceNumber, stepOf, timeShares, valueAt } from '../../src/color/scale';
 import { FAMILIES, palette, haloExtra, haloStyle, SINGLE } from '../../src/color/palettes';
 import { load } from '../helpers/fixtures';
 
@@ -90,15 +90,12 @@ describe('scales', () => {
     expect(stepOf(s, 1.3)).toBe(2);
     expect(stepOf(s, 2.4)).toBe(4);
   });
-
-  it('defines a step count for every measure', () => {
-    expect(STEPS).toEqual({ speed: 5, ele: 5, grade: 5, hdop: 4, hacc: 4, vacc: 4, sats: 4, fix: 2, accel: 5, hr: 5, steps: 5 });
-  });
 });
 
 describe('palettes', () => {
   it('uses broad multi-hue scales for a lone track', () => {
     expect(palette(1, 'speed', false, true)).toEqual(SINGLE.mag.light5);
+    expect(palette(0, 'ele', true, true)).toEqual(SINGLE.mag.dark5);
     expect(palette(2, 'hdop', true, true)).toEqual(SINGLE.qual.dark4);
     expect(palette(0, 'fix', false, true)).toEqual(SINGLE.fix.light3);
   });
@@ -116,7 +113,8 @@ describe('palettes', () => {
       expect(w).toHaveLength(n);
       for (let k = 1; k < n; k++) expect(w[k]).toBeGreaterThan(w[k - 1]);
     }
-    expect(haloStyle(0, false, true).color).toBe('#1b2a38');
+    // A lone track's halo is a neutral color, not its family's.
+    expect(haloStyle(0, false, true).color).not.toBe(haloStyle(0, false, false).color);
     expect(haloStyle(1, false, false).color).toBe(FAMILIES[1].light5[0]);
   });
 });

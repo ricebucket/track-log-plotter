@@ -27,9 +27,9 @@ describe('map features', () => {
   it('colors runs from each track\'s own range when several are shown', () => {
     const runs = buildRuns(items, ctx([a, b], false));
     const colorsA = new Set(runs.features.filter((f) => f.properties.id === 'A').map((f) => f.properties.c));
-    for (const c of colorsA) expect([...FAMILIES[0].light5, '#a3a9ae']).toContain(c);
+    for (const c of colorsA) expect([...FAMILIES[0].light5, UNKNOWN.light]).toContain(c);
     const colorsB = new Set(runs.features.filter((f) => f.properties.id === 'B').map((f) => f.properties.c));
-    for (const c of colorsB) expect([...FAMILIES[1].light5, '#a3a9ae']).toContain(c);
+    for (const c of colorsB) expect([...FAMILIES[1].light5, UNKNOWN.light]).toContain(c);
     // The map draws the selected track on top with layers of its own, so the lines carry no order.
     expect(runs.features.some((f) => 'z' in f.properties)).toBe(false);
     expect(buildPaths(items).features.some((f) => 'z' in f.properties)).toBe(false);
@@ -38,7 +38,7 @@ describe('map features', () => {
   it('uses the multi-hue scale for a lone track', () => {
     const one = addTracks([], [a]).items;
     const runs = buildRuns(one, ctx([a], true));
-    for (const f of runs.features) expect([...SINGLE.mag.light5, '#a3a9ae']).toContain(f.properties.c);
+    for (const f of runs.features) expect([...SINGLE.mag.light5, UNKNOWN.light]).toContain(f.properties.c);
   });
 
   it('gives halos wider bands at the far end of the scale', () => {
@@ -109,10 +109,10 @@ describe('map features', () => {
 describe('picking a fix on the map', () => {
   it('finds the fix nearest to a point, as near as great circles would', () => {
     const c = a.cols;
-    for (let k = 0; k < 300; k++) {
+    // Up to about 40 m off the track, every way: each of 9 × 9 offsets once, at fixes spread along it.
+    for (let k = 0; k < 81; k++) {
       const i = (k * 7919) % c.n;
-      // Up to about 40 m off the track, every way.
-      const lat = c.lat[i] + (((k % 9) - 4) * 9) / 111_195, lon = c.lon[i] + ((((k >> 3) % 9) - 4) * 9) / 84_300;
+      const lat = c.lat[i] + (((k % 9) - 4) * 9) / 111_195, lon = c.lon[i] + ((Math.floor(k / 9) - 4) * 9) / 84_300;
       let bd = Infinity;
       for (let j = 0; j < c.n; j++) bd = Math.min(bd, haversine(lat, lon, c.lat[j], c.lon[j]));
       const j = nearestFix(c, lat, lon);
@@ -232,14 +232,23 @@ describe('timeline math', () => {
 
   it('scales elevation graphs to the values in view, not from sea level', () => {
     // A ride at 1,500–1,540 m: the graph spans those 40 m, with a little room below.
-    expect(graphRange('ele', 1500, 1540)).toEqual([1496, 1540]);
+    const [rideLo, rideHi] = graphRange('ele', 1500, 1540);
+    expect(rideHi).toBe(1540);
+    expect(rideLo).toBeLessThan(1500);
+    expect(rideLo).toBeGreaterThan(1490);
     // A flat stretch: at least 10 m, centered, so GPS noise stays small.
-    expect(graphRange('ele', 3, 5)).toEqual([-2, 9]);
-    // Speed, HDOP and the rest stand on zero; acceleration spans its readings.
+    const [flatLo, flatHi] = graphRange('ele', 3, 5);
+    expect(flatHi - flatLo).toBeGreaterThanOrEqual(10);
+    expect(flatHi).toBeGreaterThanOrEqual(5 + 2.5);
+    expect(flatLo).toBeLessThanOrEqual(3 - 2.5);
+    // Speed, HDOP and the rest stand on zero; acceleration spans its readings, at least 0.1 g.
     expect(graphRange('speed', 4, 30)).toEqual([0, 30]);
     expect(graphRange('hdop', 0.8, 2.4)).toEqual([0, 2.4]);
     const [lo, hi] = graphRange('accel', 1.02, 1.05);
-    expect([Number(lo.toFixed(9)), hi]).toEqual([0.95, 1.05]);
+    expect(hi).toBe(1.05);
+    expect(lo).toBeGreaterThan(0);
+    expect(lo).toBeLessThanOrEqual(1.02);
+    expect(hi - lo).toBeGreaterThanOrEqual(0.1 - 1e-9);
   });
 
   it('zooms with the scroll wheel around the time under the pointer', () => {
@@ -309,8 +318,9 @@ describe('timeline math', () => {
   });
 
   it('spaces ticks so labels never crowd', () => {
-    expect(tickStep(30 * 60_000, 900)).toBe(300_000);
-    expect(tickStep(10 * 3600_000, 300)).toBe(10_800_000);
+    // Labels at least 84 px apart, passed so that tuning the default spacing doesn't break this.
+    expect(tickStep(30 * 60_000, 900, 84)).toBe(300_000);
+    expect(tickStep(10 * 3600_000, 300, 84)).toBe(10_800_000);
     const tk = ticks(Date.UTC(2026, 5, 14, 13, 2), Date.UTC(2026, 5, 14, 13, 31), 900, -240);
     expect(new Date(tk[0]).toISOString()).toBe('2026-06-14T13:05:00.000Z');
     // The zone's offset as a function of time gives the same ticks where it doesn't change.

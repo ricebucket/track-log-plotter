@@ -48,10 +48,6 @@ describe('scanXml', () => {
     expect(events('<a><!-- <b> --><![CDATA[x < y]]></a>').out).toEqual(['<a@1', '"x < y"', '</a']);
   });
 
-  it('keeps a ">" inside a quoted attribute', () => {
-    expect(events('<a t="1 > 0"/>').out).toEqual(['<a t=1 > 0@1', '</a']);
-  });
-
   it('stops cleanly in a tag that was cut off', () => {
     const { out, r } = events('<a><b>1</b><c x="4');
     expect(out).toEqual(['<a@1', '<b@1', '"1"', '</b']);

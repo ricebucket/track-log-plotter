@@ -110,11 +110,6 @@ describe('parseGpx', () => {
     expect(p.problems.map((x) => x.kind)).toEqual(['unclosed']);
   });
 
-  it('skips points with fix "none" and points without a time', () => {
-    const p = parseGpx(gpx(`<trk><trkseg>${pt(0, '<fix>none</fix>')}<trkpt lat="40.78" lon="-73.96"></trkpt>${pt(2)}</trkseg></trk>`));
-    expect(p.cols.n).toBe(1);
-  });
-
   it('notes times without a zone', () => {
     const p = parseGpx(gpx('<trk><trkseg><trkpt lat="40.78" lon="-73.96"><time>2026-06-14T13:05:00</time></trkpt></trkseg></trk>'));
     expect(p.notes).toContainEqual({ kind: 'noZone' });
@@ -203,9 +198,9 @@ describe('a logger that repeats its last position', () => {
     // Walking pace but for the two 0s it recorded; none of the repeats' 0s.
     expect(d.stats.maxKmh).toBeLessThan(5.1);
     expect(Array.from(d.kmh).filter((v) => v < 4.9)).toEqual([0, 0]);
-    expect(noteText(r.track.notes.find((x) => x.kind === 'repeatsDropped')!)).toBe(
-      '180 fixes that only repeated the position before them were dropped: this logger repeats its last position until it has a new one. The track goes straight across such stretches.'
-      + ' 1 stretch longer than 2 minutes counts as a gap.');
+    const said = noteText(r.track.notes.find((x) => x.kind === 'repeatsDropped')!);
+    expect(said).toMatch(/^180 fixes\b/);
+    expect(said).toMatch(/1 stretch longer than 2 minutes/);
     // Without a long stretch, no word of one.
     expect(noteText({ kind: 'repeatsDropped', count: 20, long: 0 })).not.toMatch(/longer than 2 minutes/);
   });
@@ -276,8 +271,8 @@ describe('reading odd or damaged GPX', () => {
     // Points without a time among timed ones are the only timeless points left out (the user's rule).
     expect(p.cols.n).toBe(2);
     expect(p.notes.filter((n) => n.kind === 'timeless' || n.kind === 'void')).toEqual([{ kind: 'timeless', count: 2 }, { kind: 'void', count: 1 }]);
-    expect(noteText({ kind: 'timeless', count: 2 })).toBe("2 points without a time were left out: the log's other points have times.");
-    expect(noteText({ kind: 'timeless', count: 1 })).toBe("1 point without a time was left out: the log's other points have times.");
+    expect(noteText({ kind: 'timeless', count: 2 })).toMatch(/^2 points\b/);
+    expect(noteText({ kind: 'timeless', count: 1 })).toMatch(/^1 point\b/);
   });
 
   it('keeps fixes with the same time as the fix before, wherever they are, and notes them', () => {
@@ -286,9 +281,9 @@ describe('reading odd or damaged GPX', () => {
     expect(p.cols.n).toBe(4);
     expect(p.cols.lat[2]).toBe(40.7809);
     expect(p.notes).toContainEqual({ kind: 'sameTime', count: 1 });
-    expect(noteText({ kind: 'sameTime', count: 1 })).toBe("1 fix has the same time as the fix before it. It's kept.");
-    expect(noteText({ kind: 'sameTime', count: 3 })).toBe("3 fixes have the same time as the fix before them. They're kept.");
-    expect(translate('zh', 'note.sameTime', { n: 3 })).toBe('有 3 个定位点与前一个定位点时间相同。已保留。');
+    expect(noteText({ kind: 'sameTime', count: 1 })).toMatch(/^1 fix\b.*kept/);
+    expect(noteText({ kind: 'sameTime', count: 3 })).toMatch(/^3 fixes\b.*kept/);
+    expect(translate('zh', 'note.sameTime', { n: 3 })).toContain('保留'); // kept
   });
 
   it('opens a file with positions but no times (a planned route, say), in the file\'s order, without a timeline', () => {
@@ -297,7 +292,7 @@ describe('reading odd or damaged GPX', () => {
     const route = opened(gpx('<rte><name>Loop</name><rtept lat="40.7681" lon="-73.9812"/><rtept lat="40.7690" lon="-73.9800"/></rte>'), 'plan.gpx');
     expect([route.cols.n, route.timeless, route.name]).toEqual([2, true, 'Loop']);
     expect(route.notes).toEqual(expect.arrayContaining([{ kind: 'noTimes' }, { kind: 'route' }]));
-    expect(noteText({ kind: 'noTimes' })).toBe("This file has no times: its points are drawn in the file's order, and it has no place on the timeline.");
+    expect(noteText({ kind: 'noTimes' })).toContain("file's order");
     const track = opened(trk('<trkpt lat="40.7681" lon="-73.9812"/><trkpt lat="40.7690" lon="-73.9800"><ele>3</ele></trkpt>'), 'a.gpx');
     expect([track.cols.n, track.timeless, [...track.cols.ele]]).toEqual([2, true, [NaN, 3]]);
     // No speed, no duration, no date: nothing to work them out from. Its distance it has.
@@ -354,9 +349,9 @@ describe('reading odd or damaged GPX', () => {
   });
 
   it('handles any number of stray or unclosed tags in one pass', () => {
-    const n = 50_000;
+    const n = 100;
     for (const body of ['<a>'.repeat(n) + '</b>'.repeat(n), '<trk>' + '<a>'.repeat(n) + '</trk>'.repeat(n)]) {
-      // How quickly: tests/unit/performance.test.ts.
+      // How quickly, with 50,000 of each: tests/unit/performance.test.ts.
       const p = parseGpx(`<gpx version="1.1">${body}</gpx>`);
       expect(p.problems).toContainEqual({ kind: 'noFixes' });
     }

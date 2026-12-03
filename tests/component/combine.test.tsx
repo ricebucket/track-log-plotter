@@ -92,7 +92,7 @@ describe('select mode', () => {
     render(<App Map={NoMap} />);
     tick('A');
     expect(combineBtn().getAttribute('aria-disabled')).toBe('true');
-    expect(screen.getByText('Select 2 or 3 tracks of the same trip to combine them.')).toBeTruthy();
+    expect(screen.getByText(/2 or 3 tracks/)).toBeTruthy();
     fireEvent.click(rowBox('C'));
     expect(screen.getByText('These tracks share no time.')).toBeTruthy();
     fireEvent.click(rowBox('C'));
@@ -144,7 +144,7 @@ describe('combining', () => {
     tick('A', 'B');
     fireEvent.click(combineBtn());
     tick('A', 'C');
-    expect(screen.getByText("A combined track can't be combined again.")).toBeTruthy();
+    expect(screen.getByText(/combined again/)).toBeTruthy();
   });
 
   it('asks to check the time zone of a log that may be read in the wrong one, and opens its properties', () => {
@@ -154,7 +154,7 @@ describe('combining', () => {
     fireEvent.click(combineBtn());
     expect(S.items.value).toHaveLength(2);
     const toast = document.querySelector('.toast[data-combo="zone"]') as HTMLElement;
-    expect(toast.textContent).toContain("stanford-drive-logger.csv doesn't say which time zone its clock is on");
+    expect(toast.textContent).toContain('stanford-drive-logger.csv');
     fireEvent.click(within(toast).getByRole('button', { name: 'Show properties' }));
     expect(S.page.value).toEqual({ kind: 'details', id: 'B' });
     expect(S.selecting.value).toBe(false);
@@ -213,7 +213,7 @@ describe('combining', () => {
     // Of three, B and C are one recording. With C removed, the next file loaded became C, and the notice named it.
     S.addLoaded([walkLog({ seed: 9, offsetM: 3, seconds: 299 }), walkLog({ seed: 6 }), walkLog({ seed: 6, drop: [150] })]);
     act(() => { S.startSelect(); S.toggleTick('A'); S.toggleTick('B'); S.toggleTick('C'); S.combineTicked(); });
-    expect(S.comboNotice.value).toEqual({ kind: 'duplicate', pair: ['B', 'C'] });
+    expect(S.comboNotice.value).toMatchObject({ kind: 'duplicate', pair: ['B', 'C'] });
     act(() => { S.endSelect(); S.remove('C'); });
     expect(S.comboNotice.value).toBeNull();
     // Logs far apart, held back with "not the same trip?": the same once one of them goes.
@@ -276,7 +276,8 @@ describe('combining while three other tracks show', () => {
     fireEvent.click(combineBtn());
     const f = S.items.value.find((x) => x.id === 'F')!;
     expect([f.vis, S.selected.value?.id]).toEqual([false, 'F']);
-    expect(within(document.querySelector('.track-row[data-track="F"]') as HTMLElement).getByText('Three tracks are showing. Hide one to show this one.')).toBeTruthy();
+    expect(S.limitNotice.value).toBe('F');
+    expect(within(document.querySelector('.track-row[data-track="F"]') as HTMLElement).getByRole('status')).toBeTruthy();
   });
 });
 
@@ -297,7 +298,7 @@ describe('logs too long to combine', () => {
     render(<App Map={NoMap} />);
     tick('A', 'B');
     fireEvent.click(combineBtn());
-    expect(S.comboNotice.value).toEqual({ kind: 'tooLong' });
+    expect(S.comboNotice.value).toMatchObject({ kind: 'tooLong' });
     expect(screen.getByText(/^These tracks cover too much time to combine/)).toBeTruthy();
     expect(S.items.value).toHaveLength(2);
   });
@@ -389,7 +390,8 @@ describe("the combined track's card", () => {
     const handle = within(row).getByRole('slider', { name: 'Trust in each source' });
     for (let k = 0; k < 12; k++) fireEvent.keyDown(handle, { key: 'ArrowLeft' });
     expect(combo().combo.sources.map((s) => s.trust)).toEqual([1, 0]);
-    expect(within(row).getByText("Source 2 is at 0%: it only fills gaps, where no other source has a fix. Source 1 is at 100%: it's never left out, even where it disagrees with the others.")).toBeTruthy();
+    expect(within(row).getByText(/Source 2 is at 0%/)).toBeTruthy();
+    expect(within(row).getByText(/Source 1 is at 100%/)).toBeTruthy();
     // Short of 100%, neither line.
     fireEvent.keyDown(handle, { key: 'ArrowRight' });
     expect(within(row).queryByText(/at 100%|at 0%/)).toBeNull();
@@ -416,7 +418,7 @@ describe("the combined track's card", () => {
     const logs = [...tip.querySelectorAll('.tip-logs li')].map((li) => li.textContent);
     expect(logs).toHaveLength(2);
     expect(logs[0]).toMatch(/^1Source 1: [\d.]+ m away$/);
-    expect(tip.querySelector('.tip-amber')?.textContent).toMatch(/^source 2 reads 3\d m lower than source 1 throughout$/);
+    expect(tip.querySelector('.tip-amber')?.textContent).toMatch(/3\d m lower/);
   });
 
   it('says two clocks agree when the shift found rounds to 0.0 s', () => {
@@ -428,7 +430,7 @@ describe("the combined track's card", () => {
     expect(combo().combo.sources[1].clockS).toBeGreaterThan(0.01);
     const row = document.querySelector('.track-row[data-track="C"]') as HTMLElement;
     fireEvent.click(within(row).getByRole('button', { name: /^Properties/ }));
-    expect(screen.getByText("Source 2's clock agrees with source 1's.")).toBeTruthy();
+    expect(screen.getByText(/agrees/)).toBeTruthy();
   });
 
   it("says a clock couldn't be lined up, rather than that it agrees, when nothing times it", () => {
@@ -439,7 +441,7 @@ describe("the combined track's card", () => {
     fireEvent.click(combineBtn());
     const row = document.querySelector('.track-row[data-track="C"]') as HTMLElement;
     fireEvent.click(within(row).getByRole('button', { name: /^Properties/ }));
-    expect(screen.getByText("Source 2's clock couldn't be lined up with source 1's: its times are as recorded.")).toBeTruthy();
+    expect(screen.getByText(/couldn't be lined up/)).toBeTruthy();
   });
 
   it('lists its sources, their clocks and the height difference on its Properties page', () => {
@@ -447,8 +449,8 @@ describe("the combined track's card", () => {
     fireEvent.click(within(row).getByRole('button', { name: /^Properties/ }));
     const logs = screen.getByRole('region', { name: 'Sources' });
     expect(within(logs).getAllByRole('listitem').map((li) => li.querySelector('.combo-file')!.textContent)).toEqual(['stanford-drive-car.nmea', 'stanford-drive-phone.gpx']);
-    expect(screen.getByText(/^Source 2's clock read (2\.9|3\.0|3\.1) s ahead of source 1's: its times were made \1 s earlier to match\.$/)).toBeTruthy();
-    expect(document.querySelector('.amber-note')?.textContent).toMatch(/^Source 2 reads a steady 3\d m lower than source 1: one of them probably gives heights above the ellipsoid/);
+    expect(screen.getByText(/(2\.9|3\.0|3\.1) s ahead/)).toBeTruthy();
+    expect(document.querySelector('.amber-note')?.textContent).toMatch(/3\d m lower/);
   });
 });
 

@@ -18,7 +18,7 @@ describe('track list', () => {
   });
 
   it('stops at ten loaded tracks', () => {
-    const r = addTracks([], Array.from({ length: 12 }, () => ride));
+    const r = addTracks([], Array.from({ length: LOAD_LIMIT + 2 }, () => ride));
     expect(r.items).toHaveLength(LOAD_LIMIT);
     expect(r.skipped).toBe(2);
   });

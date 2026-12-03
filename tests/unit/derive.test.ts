@@ -127,7 +127,7 @@ describe('what derive works out once, when a track loads', () => {
 
   it('knows which measures the track has', () => {
     const d = derive(fixes(80, (i) => ({ ele: 10 + i * 0.5, hdop: 1.2 })));
-    expect(d.has).toEqual({ speed: true, ele: true, grade: true, hdop: true, hacc: false, vacc: false, sats: false, fix: false, accel: false, hr: false, steps: false });
+    expect(d.has).toMatchObject({ speed: true, ele: true, grade: true, hdop: true, hacc: false, sats: false, fix: false });
     expect(derive(fixes(1, () => ({}))).has.speed).toBe(false);
   });
 

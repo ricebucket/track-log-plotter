@@ -74,36 +74,41 @@ export async function wideFont(page: Page) {
 }
 
 /**
- * How the selected card's last row stands: whether Export is just its icon, and its size; which labels are cut off;
- * and whether one would be with Export's label back (put back for a moment to see, and never drawn).
+ * How the selected card's last row stands: whether Export is just its icon, and its size and the trash's (and whether
+ * the trash is asking "Remove?"); which labels are cut off; and whether one would be with Export's label back (put
+ * back for a moment to see, and never drawn).
  */
-export function exportFit(row: Locator): Promise<{ icon: boolean; propsCut: boolean; exportCut: boolean; wouldCut: boolean; box: number[] }> {
+export function exportFit(row: Locator): Promise<{ icon: boolean; propsCut: boolean; exportCut: boolean; wouldCut: boolean; box: number[]; trash: number[]; asking: boolean }> {
   return row.evaluate((el) => {
     const labels = () => [...el.querySelectorAll<HTMLElement>('.btn-label')].filter((l) => getComputedStyle(l).position !== 'absolute');
     const isCut = (l: HTMLElement | undefined) => !!l && l.scrollWidth > l.clientWidth;
     const icon = el.hasAttribute('data-export-icon');
-    const exp = el.querySelector('.export > button')!;
-    const box = exp.getBoundingClientRect();
+    const exp = el.querySelector('.export > button')!, trash = el.querySelector('.danger')!;
+    const box = exp.getBoundingClientRect(), tb = trash.getBoundingClientRect();
     const now = labels();
     const propsCut = isCut(now.find((l) => !exp.contains(l))), exportCut = isCut(now.find((l) => exp.contains(l)));
     el.removeAttribute('data-export-icon');
     const wouldCut = labels().some(isCut);
     if (icon) el.setAttribute('data-export-icon', '');
-    return { icon, propsCut, exportCut, wouldCut, box: [Math.round(box.width), Math.round(box.height)] };
+    return { icon, propsCut, exportCut, wouldCut, box: [box.width, box.height], trash: [tb.width, tb.height], asking: trash.classList.contains('is-asking') };
   });
 }
 
 /**
  * Checks the selected card's last row against its rule, Export's label only where it fits: Export is just its icon,
- * as wide as the trash, exactly when its label would cut a label off; its own label is never the one cut off; and
+ * as big as the trash, exactly when its label would cut a label off; its own label is never the one cut off; and
  * beside it, no label is. Gives what it found.
  */
 export async function expectExportFits(row: Locator): Promise<{ icon: boolean; propsCut: boolean }> {
   const s = await exportFit(row);
   expect(s.icon).toBe(s.wouldCut);
   expect(s.exportCut).toBe(false);
-  if (s.icon) expect(s.box).toEqual([32, 32]);
-  else expect(s.propsCut).toBe(false);
+  if (s.icon) {
+    // As tall as the trash, and as wide: asking "Remove?", the trash is wider, and the icon as wide as it is tall.
+    const [w, h] = s.box, [tw, th] = s.trash;
+    expect(Math.abs(h - th)).toBeLessThanOrEqual(1);
+    expect(Math.abs(w - (s.asking ? th : tw))).toBeLessThanOrEqual(1);
+  } else expect(s.propsCut).toBe(false);
   return { icon: s.icon, propsCut: s.propsCut };
 }
 

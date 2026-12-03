@@ -260,14 +260,17 @@ function CardActions({ item, detailsLabel }: { item: TrackItem; detailsLabel: st
   );
 }
 
+/** How long the trash icon asks "Remove?" before it gives up (ms). */
+export const REMOVE_ASK_MS = 4000;
+
 /**
  * Removes the track on a second click: the first turns the trash icon into a
- * red "Remove?" for 4 seconds. Pressing anywhere else, or waiting, cancels.
+ * red "Remove?" for REMOVE_ASK_MS. Pressing anywhere else, or waiting, cancels.
  */
 function RemoveButton({ item, asking, setAsking }: { item: TrackItem; asking: boolean; setAsking: (on: boolean) => void }) {
   useEffect(() => {
     if (!asking) return;
-    const timer = setTimeout(() => setAsking(false), 4000);
+    const timer = setTimeout(() => setAsking(false), REMOVE_ASK_MS);
     return () => clearTimeout(timer);
   }, [asking]);
   return (

@@ -127,7 +127,8 @@ describe('a GPX file', () => {
 
   it('writes GPX 1.1 with Garmin\'s extension, its elements in the order the schema gives', () => {
     const text = gpxOf(load('central-park-loop.nmea'));
-    expect(text.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Track Log Plotter" xmlns="http://www.topografix.com/GPX/1/1"')).toBe(true);
+    const root = text.match(/^<\?xml version="1\.0" encoding="UTF-8"\?>\s*(<gpx [^>]*>)/)?.[1] ?? '';
+    for (const attr of ['version="1.1"', 'creator="Track Log Plotter"', 'xmlns="http://www.topografix.com/GPX/1/1"']) expect(root).toContain(attr);
     expect(text).toContain('xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v2"');
     expect(text).toContain('<metadata><name>Morning walk</name></metadata>');
     const order = ['ele', 'time', 'geoidheight', 'fix', 'sat', 'hdop', 'vdop', 'pdop', 'extensions'];
@@ -178,7 +179,9 @@ describe('a KMZ file', () => {
   it('is a ZIP with doc.kml in it, compressed, its CRC and sizes right', async () => {
     const z = await unzip(await buildExport(load('central-park-loop.nmea'), 'kmz', OPTS));
     expect([z.name, z.method]).toEqual(['doc.kml', 8]);
-    expect(z.text.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">')).toBe(true);
+    const root = z.text.match(/^<\?xml version="1\.0" encoding="UTF-8"\?>\s*(<kml [^>]*>)/)?.[1] ?? '';
+    expect(root).toContain('xmlns="http://www.opengis.net/kml/2.2"');
+    expect(root).toContain('xmlns:gx="http://www.google.com/kml/ext/2.2"');
     // Stored as it is where it can't be compressed.
     const stored = await unzip(await buildExport(load('central-park-loop.nmea'), 'kmz', { ...OPTS, compress: false }));
     expect([stored.method, stored.text]).toEqual([0, z.text]);
@@ -188,7 +191,7 @@ describe('a KMZ file', () => {
     const tr = load('central-park-loop.nmea');
     const text = await kmlOf(tr);
     expect(kmlColor('#5f25df')).toBe('ffdf255f');
-    expect(text).toContain('<Style id="track"><LineStyle><color>ffdf255f</color><width>4</width></LineStyle></Style>');
+    expect(text).toMatch(/<Style id="track">\s*<LineStyle>\s*<color>ffdf255f<\/color>/);
     expect(text).not.toContain('gx:MultiTrack');
     const whens = all(text, /<when>([^<]+)<\/when>/g), coords = all(text, /<gx:coord>([^<]+)<\/gx:coord>/g);
     expect([whens.length, coords.length]).toEqual([tr.cols.n, tr.cols.n]);
@@ -221,7 +224,7 @@ describe('a KMZ file', () => {
     const tr = opened(gpx([0, 1, 2, 3, 4, 5].map((k) => pt(k, k, e(k))).join('')), 'gap.gpx');
     expect(stretches(tr.cols)).toEqual([{ from: 0, to: 2, heights: true }, { from: 2, to: 4, heights: false }, { from: 4, to: 6, heights: true }]);
     const text = await kmlOf(tr);
-    expect(text).toContain('<gx:MultiTrack>\n<altitudeMode>absolute</altitudeMode>\n<gx:interpolate>0</gx:interpolate>');
+    expect(text).toMatch(/<gx:MultiTrack>\s*<altitudeMode>absolute<\/altitudeMode>\s*<gx:interpolate>0<\/gx:interpolate>/);
     const tracks = all(text, /<gx:Track>([\s\S]*?)<\/gx:Track>/g);
     expect(tracks.map((x) => x.match(/<altitudeMode>(\w+)/)![1])).toEqual(['absolute', 'clampToGround', 'absolute']);
     expect(all(tracks[1], /<gx:coord>([^<]+)</g)).toEqual(['-73.965 40.7802 0', '-73.965 40.7803 0']);
@@ -236,9 +239,15 @@ describe('a KMZ file', () => {
     // No times but the press's own.
     expect(text).not.toMatch(/gx:Track|<Schema/);
     expect(all(text, /<when>([^<]+)</g)).toEqual([isoUtc(T0 + 1000)]);
-    expect(text).toContain('<LineString><altitudeMode>absolute</altitudeMode><coordinates>\n-73.965,40.78,0\n-73.965,40.7801,1\n-73.965,40.7802,2\n</coordinates></LineString>');
-    expect(text).toContain('<Folder>\n<name>Button presses</name>\n<Placemark><name>Bench &amp; tree</name><Point><coordinates>-73.965,40.7801</coordinates></Point></Placemark>\n'
-      + `<Placemark><name>#2</name><TimeStamp><when>${isoUtc(T0 + 1000)}</when></TimeStamp><Point><coordinates>-73.965,40.7802</coordinates></Point></Placemark>\n</Folder>`);
+    const line = text.match(/<LineString>\s*<altitudeMode>absolute<\/altitudeMode>\s*<coordinates>([^<]*)<\/coordinates>\s*<\/LineString>/)?.[1] ?? '';
+    expect(line.trim().split(/\s+/)).toEqual(['-73.965,40.78,0', '-73.965,40.7801,1', '-73.965,40.7802,2']);
+    // The presses in a folder of their own: each one's name, its time where it has one, and its position.
+    const folder = text.match(/<Folder>\s*<name>Button presses<\/name>([\s\S]*?)<\/Folder>/)?.[1] ?? '';
+    const press = (p: string) => [p.match(/<name>([^<]*)</)?.[1], p.match(/<TimeStamp>\s*<when>([^<]*)</)?.[1] ?? null, p.match(/<Point>\s*<coordinates>([^<]*)</)?.[1]];
+    expect(all(folder, /<Placemark>([\s\S]*?)<\/Placemark>/g).map(press)).toEqual([
+      ['Bench &amp; tree', null, '-73.965,40.7801'],
+      ['#2', isoUtc(T0 + 1000), '-73.965,40.7802'],
+    ]);
     // After the track, which comes first in Google Earth's list.
     expect(text.indexOf('<Folder>')).toBeGreaterThan(text.indexOf('</LineString>'));
   });

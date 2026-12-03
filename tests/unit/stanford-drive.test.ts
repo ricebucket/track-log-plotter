@@ -218,7 +218,7 @@ describe('the Stanford drive', () => {
     expect(csv.fields).not.toContain('sats');
     expect(logger.fields).toEqual(['time', 'position']);
     expect((logger.cols.t[0] - car.cols.t[0]) / 1000).toBe(150);
-    expect(longSteps(logger, 5)).toHaveLength(1);
+    // Every 5 s but for its one gap: the gaps test above.
   });
 
   it('has the logger\'s CSV on local time: read as UTC it shares no time with the others, and 7 h later it is the same recording as its GPX', () => {

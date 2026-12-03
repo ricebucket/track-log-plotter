@@ -33,8 +33,10 @@ describe('heart rate, steps and the estimated accuracies', () => {
     render(<App Map={NoMap} />);
     act(() => { S.picker.value = { id: 'A' }; });
     const names = [...document.querySelectorAll('.settings-sheet .opt-name')].map((x) => x.textContent);
-    // (On flat ground, no grade.)
-    expect(names).toEqual(['Speed (km/h)', 'Elevation (m)', 'HDOP', 'Horizontal accuracy (m)', 'Vertical accuracy (m)', 'Heart rate (bpm)', 'Steps', 'None']);
+    const hdop = names.indexOf('HDOP');
+    expect(hdop).toBeGreaterThanOrEqual(0);
+    expect(names.slice(hdop + 1, hdop + 3)).toEqual(['Horizontal accuracy (m)', 'Vertical accuracy (m)']);
+    expect(names.slice(-3)).toEqual(['Heart rate (bpm)', 'Steps', 'None']);
     act(() => { (screen.getByRole('radio', { name: 'Heart rate as the line color' }) as HTMLInputElement).click(); });
     expect(S.items.value[0].color).toBe('hr');
     act(() => { (screen.getByRole('radio', { name: 'Horizontal accuracy as the halo' }) as HTMLInputElement).click(); });

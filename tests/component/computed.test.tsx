@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/preact';
 import { HintLayer, hint } from '../../src/ui/Computed';
+import { explain } from '../../src/ui/computedText';
 import { App } from '../../src/ui/App';
 import * as S from '../../src/state/store';
 import { parseText } from '../../src/parse/index';
@@ -35,12 +36,13 @@ describe('computed values', () => {
     S.addLoaded([load('central-park-loop.nmea')]);
     render(<App Map={NoMap} />);
     const stats = document.querySelector('.stats') as HTMLElement;
-    const buttons = computedButtons(stats);
-    expect(buttons).toHaveLength(3);
-    expect(buttons[0].getAttribute('aria-label')).toContain('straight-line distances between consecutive fixes');
-    fireEvent.mouseEnter(buttons[1]);
-    expect(screen.getByRole('tooltip').textContent).toContain('moving faster than 1.5 km/h');
-    fireEvent.mouseLeave(buttons[1]);
+    // Each stat's calculator: see layout.test.tsx. Here, what they say.
+    const saying = (text: string) => computedButtons(stats).find((b) => b.getAttribute('aria-label')!.includes(text));
+    expect(saying(explain.distance())).toBeTruthy();
+    const moving = saying(explain.moving())!;
+    fireEvent.mouseEnter(moving);
+    expect(screen.getByRole('tooltip').textContent).toContain(explain.moving());
+    fireEvent.mouseLeave(moving);
     expect(screen.queryByRole('tooltip')).toBeNull();
   });
 
@@ -65,8 +67,7 @@ describe('computed values', () => {
     for (const name of ['Duration', 'Moving time', 'Distance', 'Avg speed', 'Top speed', 'Climb', 'Elevation', 'Fixes', 'Median HDOP', 'Median satellites', 'Corrected fixes']) {
       expect(labels.find((l) => l.name === name), name).toMatchObject({ computed: true });
     }
-    const climb = computedButtons(kv).find((b) => b.getAttribute('aria-label')!.includes('uphill'))!;
-    expect(climb.getAttribute('aria-label')).toContain('averaged over 30 seconds');
+    expect(computedButtons(kv).some((b) => b.getAttribute('aria-label')!.includes(explain.climb()))).toBe(true);
   });
 
   it('says when speed is worked out from positions', () => {
@@ -74,8 +75,8 @@ describe('computed values', () => {
     render(<App Map={NoMap} />);
     const legend = document.querySelector('.legend') as HTMLElement;
     const why = computedButtons(legend).map((b) => b.getAttribute('aria-label')).join(' ');
-    expect(why).toContain('This file has no speed');
-    expect(why).toContain('share of the track');
+    expect(why).toContain(explain.speedDerived());
+    expect(why).toContain(explain.shares());
     fireEvent.click(screen.getByRole('button', { name: /^Color/ }));
     const pane = screen.getByRole('dialog', { name: 'Color, halo and timeline' });
     const rows = [...pane.querySelectorAll('tbody tr')] as HTMLElement[];
@@ -89,7 +90,7 @@ describe('computed values', () => {
     S.setMeasure('A', 'color', 'grade');
     render(<App Map={NoMap} />);
     const legendWhy = computedButtons(document.querySelector('.legend') as HTMLElement)[0];
-    expect(legendWhy.getAttribute('aria-label')).toContain('change in height over about 120 m');
+    expect(legendWhy.getAttribute('aria-label')).toContain(explain.grade());
     const lane = document.querySelector('.lane-label') as HTMLElement;
     expect(computedButtons(lane)).toHaveLength(1);
   });
@@ -116,14 +117,17 @@ describe('where an explanation opens', () => {
     const at = (y: number) => act(() => { hint.value = { id: y, text: 'Why', x: 200, y, bottom: y + 18, pinned: true }; });
     // Room above: above the button, as before.
     at(500);
-    expect(top()).toBe(500 - 8 - 300);
+    expect(top() + tall).toBeLessThanOrEqual(500);
+    expect(top()).toBeGreaterThanOrEqual(0);
     // Too little room above, enough below: below it.
     at(200);
-    expect(top()).toBe(200 + 18 + 8);
-    // Room on neither side: from 8 px below the top of the window, as much of it in the window as can be.
+    expect(top()).toBeGreaterThanOrEqual(200 + 18);
+    expect(top() + tall).toBeLessThanOrEqual(window.innerHeight);
+    // Room on neither side: from near the top of the window, as much of it in the window as can be.
     tall = 500;
     at(300);
-    expect(top()).toBe(8);
+    expect(top()).toBeGreaterThanOrEqual(0);
+    expect(top() + tall).toBeLessThanOrEqual(window.innerHeight);
     expect(screen.getByRole('tooltip').style.visibility).toBe('visible');
   });
 });

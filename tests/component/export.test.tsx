@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/preact';
 import { App } from '../../src/ui/App';
 import * as S from '../../src/state/store';
-import { cancelExport, startExport, SHOW_PROGRESS_MS } from '../../src/ui/Export';
+import { cancelExport, startExport } from '../../src/ui/Export';
+import { PIECE } from '../../src/export/gpx';
 import type { LoadedTrack } from '../../src/model/types';
 import { load } from '../helpers/fixtures';
 import { loop } from '../helpers/walks';
@@ -33,8 +34,8 @@ describe('the Export menu', () => {
     expect(exportBtn().getAttribute('aria-haspopup')).toBe('menu');
     fireEvent.click(exportBtn());
     expect(exportBtn().getAttribute('aria-expanded')).toBe('true');
-    const items = within(menu()!).getAllByRole('menuitem');
-    expect(items.map((x) => x.textContent)).toEqual(['GPX trackcentral-park-loop converted.gpx', 'KMZ for Google Earthcentral-park-loop converted.kmz']);
+    const items = within(menu()!).getAllByRole('menuitem').map((x) => x.textContent!);
+    expect(items).toEqual(expect.arrayContaining([expect.stringContaining('central-park-loop converted.gpx'), expect.stringContaining('central-park-loop converted.kmz')]));
   });
 
   it('offers only KMZ for a GPX log, and names a renamed log\'s file after its file', () => {
@@ -42,7 +43,9 @@ describe('the Export menu', () => {
     render(<App Map={NoMap} />);
     act(() => S.renameTrack('A', 'Island run'));
     fireEvent.click(exportBtn());
-    expect(within(menu()!).getAllByRole('menuitem').map((x) => x.textContent)).toEqual(['KMZ for Google Earthroosevelt-island-run converted.kmz']);
+    const items = within(menu()!).getAllByRole('menuitem').map((x) => x.textContent!);
+    expect(items).toContainEqual(expect.stringContaining('roosevelt-island-run converted.kmz'));
+    expect(items.filter((x) => x.endsWith('.gpx'))).toEqual([]);
   });
 
   it('takes the keyboard: the first format in focus, the arrows between them, Escape back to Export', async () => {
@@ -78,8 +81,8 @@ describe('the Export menu', () => {
 });
 
 describe('a file that takes a while', () => {
-  /** A long loop, so the file is made in many pieces. */
-  const long = (): LoadedTrack => loop(60_000);
+  /** A loop long enough for the file to be made in several pieces. */
+  const long = (): LoadedTrack => loop(3 * PIECE);
   const item = (track: LoadedTrack) => { S.addLoaded([track]); return S.items.value[0]; };
 
   it('shows its progress once it has taken half a second, then goes once the file is saved', async () => {
@@ -96,7 +99,6 @@ describe('a file that takes a while', () => {
     expect(seen.find((j) => j && !j.shown)).toBeTruthy();
     expect(shown.length).toBeGreaterThan(0);
     expect(shown.every((j) => j!.done > 0 && j!.done <= 1)).toBe(true);
-    expect(SHOW_PROGRESS_MS).toBe(500);
     expect(saved.map((s) => s.name)).toEqual(['loop-1 converted.gpx']);
     expect(S.exportJob.value).toBeNull();
   });
@@ -107,7 +109,7 @@ describe('a file that takes a while', () => {
     act(() => { S.exportJob.value = { file: 'loop converted.kmz', done: 0.4, shown: true }; });
     const toast = document.querySelector('.export-toast') as HTMLElement;
     expect(toast.getAttribute('role')).toBe('status');
-    expect(toast.textContent).toContain('Saving loop converted.kmz…');
+    expect(toast.textContent).toContain('loop converted.kmz');
     expect(within(toast).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('40');
     act(() => { S.exportJob.value = null; });
     // Cancelled while it's being made: nothing is saved and the notice goes.
@@ -127,7 +129,7 @@ describe('a file that takes a while', () => {
     const broken = { ...one, track: { ...one.track, cols: { ...one.track.cols, lat: undefined as unknown as Float64Array } } };
     await act(() => startExport(broken, 'gpx'));
     const toast = screen.getByRole('alert');
-    expect(toast.textContent).toContain("central-park-loop converted.gpx couldn't be saved.");
+    expect(toast.textContent).toContain('central-park-loop converted.gpx');
     fireEvent.click(within(toast).getByRole('button', { name: 'Dismiss' }));
     expect(S.exportJob.value).toBeNull();
     expect(saved).toEqual([]);

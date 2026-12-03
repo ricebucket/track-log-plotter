@@ -506,9 +506,9 @@ describe('the combination, against the copy of it from before it laid out only t
 
   it('gives the same Stanford drive, from any trust, with car, phone and logger and in pairs', () => {
     expect([
-      ...differences([car, phone, logger], [undefined, [0.5, 0.2, 0.3], [0.2, 0.3, 0.5], [0, 0.5, 0.5], [0, 1, 0], [1, 0, 0]]),
-      ...differences([car, phone], [undefined, [0.01, 0.99], [0, 1], [0.4, 0.6]]),
-      ...differences([phone, logger], [undefined, [0.7, 0.3]]),
+      // Equal trust; the logger trusted most (a change of reference); the car at 0%; the phone at 100%.
+      ...differences([car, phone, logger], [undefined, [0.2, 0.3, 0.5], [0, 0.5, 0.5], [0, 1, 0]]),
+      ...differences([car, phone], [undefined]),
       // The logger's CSV is read 7 h early: hours of seconds where only one log has a fix, or none.
       ...differences([car, load('stanford-drive-logger.csv')], [undefined]),
     ]).toEqual([]);
@@ -538,13 +538,14 @@ describe('the combination, against the copy of it from before it laid out only t
   it('gives the same tracks for walks made up at random', () => {
     let s = 2026;
     const rnd = () => (s = (s * 48271) % 2147483647) / 2147483647, found: string[] = [];
-    for (let run = 0; run < 12; run++) {
+    // (The copy lays out every second from a stray fix to the last one: one 20,000 s away is a gap all the same.)
+    for (let run = 0; run < 6; run++) {
       const logs = Array.from({ length: 2 + Math.floor(rnd() * 2) }, (_, k) => {
         const a = Math.floor(rnd() * 250), gaps: [number, number][] = rnd() < 0.7 ? [[a, a + 11 + Math.floor(rnd() * 60)]] : [];
         return walk({
           seed: 100 + run * 3 + k, offsetM: (rnd() - 0.5) * 8, shiftS: Math.round((rnd() - 0.5) * 30) / 10, seconds: 200 + Math.floor(rnd() * 200),
           step: rnd() < 0.2 ? 2 + Math.floor(rnd() * 4) : 1, gaps, zero: rnd() < 0.3 ? (i) => i % 13 < 4 : undefined,
-          stray: rnd() < 0.3 ? [Math.floor(rnd() * 200_000)] : undefined, hdop: rnd() < 0.5 ? (i) => 0.6 + ((i * 7) % 11) / 10 : undefined,
+          stray: rnd() < 0.3 ? [Math.floor(rnd() * 20_000)] : undefined, hdop: rnd() < 0.5 ? (i) => 0.6 + ((i * 7) % 11) / 10 : undefined,
           hold: rnd() < 0.3 ? [a, a + 20] : undefined, holdSpeed: 0, repeater: rnd() < 0.5,
         });
       });

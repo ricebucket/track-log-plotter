@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/preact';
 import { TipLayer, TIP_DELAY_MS, tip } from '../../src/ui/TipLayer';
 import { App } from '../../src/ui/App';
+import { REMOVE_ASK_MS } from '../../src/ui/TrackRow';
 import * as S from '../../src/state/store';
 import { load } from '../helpers/fixtures';
 
@@ -89,7 +90,7 @@ describe('hover text', () => {
     fireEvent.click(trash);
     hover(trash);
     expect(trash.getAttribute('aria-description')).toBe('Click again to remove this track');
-    act(() => { vi.advanceTimersByTime(4100); }); // it stops asking
+    act(() => { vi.advanceTimersByTime(REMOVE_ASK_MS + 100); }); // it stops asking
     await act(async () => { await Promise.resolve(); });
     expect(trash.getAttribute('aria-label')).toBe('Remove this track');
     expect(trash.hasAttribute('aria-description')).toBe(false);

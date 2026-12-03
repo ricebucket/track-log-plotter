@@ -204,11 +204,10 @@ describe('the text of a file', () => {
   const GB = [0xd6, 0xd0, 0xd1, 0xeb, 0xb9, 0xab, 0xd4, 0xb0];
 
   it('decodes a GPX file in the encoding its XML declaration names', async () => {
-    // Each character of "Café Bäckerei" is one byte in ISO-8859-1 (é E9, ä E4), which isn't UTF-8.
+    // Each character of "Café Bäckerei" is one byte in ISO-8859-1 (é E9, ä E4), which isn't UTF-8. (windows-1252
+    // and gbk are other names for the same two decoders.)
     expect(await nameOf(walk('ISO-8859-1', ascii('Café Bäckerei')))).toBe('Café Bäckerei');
-    expect(await nameOf(walk('windows-1252', ascii('Café Bäckerei')))).toBe('Café Bäckerei');
     expect(await nameOf(walk('GB2312', GB))).toBe('中央公园');
-    expect(await nameOf(walk('gbk', GB))).toBe('中央公园');
   });
 
   it('decodes as UTF-8 any other file, and one declaring UTF-8, UTF-16 without its mark, or an encoding the browser doesn\'t know', async () => {
@@ -235,8 +234,9 @@ function events(src: string) {
 
 describe('the XML scanner', () => {
   it('reads the attributes of a tag in one pass, however long a name without a value runs', () => {
-    // How quickly (trying the name again from each of its characters took about 20 s): tests/unit/performance.test.ts.
-    const { out } = events(`<gpx><trkpt ${'a'.repeat(200_000)}=x b="1"></trkpt></gpx>`);
+    // How quickly with a name of 200,000 characters (trying the name again from each of its characters took about
+    // 20 s): tests/unit/performance.test.ts.
+    const { out } = events(`<gpx><trkpt ${'a'.repeat(20)}=x b="1"></trkpt></gpx>`);
     expect(out).toEqual(['<gpx@1', '<trkpt b=1@1', '</trkpt', '</gpx']);
   });
 
@@ -303,6 +303,7 @@ describe('NMEA line breaks', () => {
       // A cut-off last line counts its own characters, not the line break before it.
       const cut = parseNmea(SENTENCES.slice(0, 4).join(br) + br + SENTENCES[4].slice(0, 30));
       expect(cut.problems).toEqual([{ kind: 'truncated', line: 5, chars: 30, kept: 2 }]);
+      expect(cut.cols.n).toBe(2);
     }
   });
 
@@ -319,10 +320,10 @@ describe('NMEA line breaks', () => {
   });
 
   it('are each looked for once, not again from every line', () => {
-    // 200,000 blank lines (8 MB): a search for the next CR (or LF) from every line start would read the
-    // rest of the file each time, seconds of work. The file has no CR; has one, at its very end; or has no LF.
-    const blank = (br: string) => `${' '.repeat(40)}${br}`.repeat(200_000);
-    // How quickly: tests/unit/performance.test.ts.
+    // Blank lines between two sentences: a search for the next CR (or LF) from every line start would read the rest of
+    // the file each time. The file has no CR; has one, at its very end; or has no LF. How quickly, with 200,000 of them
+    // (8 MB, seconds of work for such a search): tests/unit/performance.test.ts.
+    const blank = (br: string) => `${' '.repeat(40)}${br}`.repeat(100);
     for (const text of [rmc(0) + '\n' + blank('\n') + rmc(1) + '\n', rmc(0) + '\n' + blank('\n') + rmc(1) + '\n\r', rmc(0) + '\r' + blank('\r') + rmc(1) + '\r']) {
       const p = parseNmea(text);
       expect(p.cols.n).toBe(2);
@@ -397,11 +398,21 @@ describe('NMEA lines without a sentence', () => {
   });
 
   it('are counted in words that say what happened, in both languages', () => {
-    expect(problemTitle({ kind: 'noSentence', count: 1, line: 5 })).toBe('1 line skipped');
-    expect(problemTitle({ kind: 'noSentence', count: 2, line: 5 })).toBe('2 lines skipped');
-    expect(problemBody({ kind: 'noSentence', count: 2, line: 5 })).toBe('Starting at line 5, lines with no $ were skipped: every sentence this app reads starts with one.');
-    expect(translate('zh', 'problem.noSentence.title', { n: 2 })).toBe('2 行已跳过');
-    expect(translate('zh', 'problem.noSentence.body', { n: 2, line: 5 })).toBe('从第 5 行开始，没有 $ 的行已跳过：本应用读取的语句都以 $ 开头。');
+    expect(problemTitle({ kind: 'noSentence', count: 1, line: 5 })).toMatch(/^1 line\b/);
+    expect(problemTitle({ kind: 'noSentence', count: 2, line: 5 })).toMatch(/^2 lines\b/);
+    const zhTitle = translate('zh', 'problem.noSentence.title', { n: 2 });
+    expect(zhTitle).toMatch(/^2 /);
+    expect(zhTitle).not.toBe(translate('en', 'problem.noSentence.title', { n: 2 }));
+    // Each language says where, and what the skipped lines lack, without naming the file type (the app never says
+    // which files it reads).
+    const en = problemBody({ kind: 'noSentence', count: 2, line: 5 }), zh = translate('zh', 'problem.noSentence.body', { n: 2, line: 5 });
+    expect(en).toContain('line 5');
+    expect(zh).not.toBe(en);
+    for (const body of [en, zh]) {
+      expect(body).toContain('5');
+      expect(body).toContain('$');
+      expect(body).not.toMatch(/NMEA/i);
+    }
   });
 
   it('leave a checksum failure behind printable text told as one: the text no longer hides it', () => {

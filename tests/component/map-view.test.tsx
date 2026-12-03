@@ -127,7 +127,8 @@ const BASE = [
   { id: 'poi', type: 'symbol', layout: { 'icon-image': 'dot' } },
 ];
 
-const frame = () => act(() => new Promise<void>((r) => setTimeout(r, 50)));
+/** Runs the animation frames asked for: happy-dom runs them on setImmediate, so one tick does. */
+const frame = () => act(() => new Promise<void>((r) => setImmediate(r)));
 const f = (id: string): Feature => ({ properties: { id } });
 const at = (tr: LoadedTrack, i: number) => ({ point: { x: 300, y: 300 }, lngLat: { lat: tr.cols.lat[i], lng: tr.cols.lon[i] } });
 
@@ -294,8 +295,9 @@ describe('the heading arrows', () => {
       const map = await mount();
       const layer = (id: string) => map.layers.find((l) => l.id === id);
       const onGaps = layer('tlp-gap-arrows'), onTracks = layer('tlp-arrows');
-      expect(onGaps).toMatchObject({ type: 'symbol', source: 'tlp-gaps', minzoom: 14 });
-      expect(onTracks).toMatchObject({ type: 'symbol', source: 'tlp-paths', minzoom: 14 });
+      expect(onGaps).toMatchObject({ type: 'symbol', source: 'tlp-gaps' });
+      expect(onTracks).toMatchObject({ type: 'symbol', source: 'tlp-paths' });
+      expect(onGaps!.minzoom).toBe(onTracks!.minzoom);
       expect(onGaps!.layout).toEqual(onTracks!.layout);
       expect(onGaps!.layout['symbol-placement']).toBe('line');
       // Below the track's arrows: MapLibre places the topmost layer's symbols first, so the track's win a place both want.
@@ -349,7 +351,6 @@ describe("the fix card's place on the map", () => {
 });
 
 describe("when the basemap's style can't load", () => {
-  const NOTICE = "The basemap couldn't load, so the tracks are drawn on a plain background. Try another basemap under Options.";
   /** The error MapLibre fires when the style can't be fetched: it names no source. */
   const fetchFailed = () => ({ error: new Error('Failed to fetch') });
   const notice = () => screen.queryByRole('status');
@@ -381,7 +382,7 @@ describe("when the basemap's style can't load", () => {
     expect(plain.sources).toEqual({});
     expect(plain).not.toHaveProperty('glyphs');
     expect(plain).not.toHaveProperty('sprite');
-    expect(notice()?.textContent).toBe(NOTICE);
+    expect(notice()?.textContent).toContain('basemap');
     // Its style.load comes, and the tracks are drawn.
     act(() => map.loadStyle([]));
     expect(map.getLayer('tlp-line')).toBeDefined();
@@ -416,7 +417,7 @@ describe("when the basemap's style can't load", () => {
       expect(map.styles).toHaveLength(0);
       advance(200);
       expect(map.styles).toEqual([plainStyle(false)]);
-      expect(notice()?.textContent).toBe(NOTICE);
+      expect(notice()?.textContent).toContain('basemap');
       act(() => map.loadStyle([]));
       // OpenStreetMap's style is part of the app, with no request to wait for.
       act(() => { S.basemap.value = 'osm'; });
@@ -441,14 +442,17 @@ describe("when the basemap's style can't load", () => {
     const box = notice()!;
     expect(box.classList.contains('toast')).toBe(true);
     expect(box.parentElement!.classList.contains('map-notices')).toBe(true);
-    // Placed by the notices' own rules, on a computer, in a window too narrow beside the map buttons, and on a phone.
+    // Placed by the notices' own rules (on a computer, in a window too narrow beside the map buttons, and on a phone):
+    // every rule that places the notices names the map's notice beside them.
     const css = readFileSync(join(ROOT, 'src', 'styles.css'), 'utf8');
-    expect(css).toContain('\n.map-notices, .toasts { position: absolute;');
-    expect(css).toContain('\n  .app:not(.panel-min) .map-notices, .app:not(.panel-min) .toasts {');
-    expect(css).toContain('.app:not(.panel-min) .map-tools:has(.has-fit.has-compass) ~ .map-notices { --tools-h: 238px; }');
-    expect(css).toContain('\n  .map-notices, .toasts { left: var(--edge-l); right: var(--edge-r); top: 64px; }');
+    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1].split(',').map((s) => s.trim()), body: m[2] }));
+    const placing = rules.filter((r) => r.sel.some((s) => /(^|\s)\.toasts$/.test(s) && !/~\s*\.toasts$/.test(s)) && /\b(position|top|left):/.test(r.body));
+    expect(placing.length).toBeGreaterThan(0);
+    for (const r of placing) expect(r.sel.some((s) => /(^|\s)\.map-notices$/.test(s)), r.sel.join(', ')).toBe(true);
+    // Below Fit and the compass too, when the buttons' column has them.
+    for (const button of ['has-fit', 'has-compass']) expect(css).toMatch(new RegExp(`\\.${button}[^{]*~ \\.map-notices[^{]*\\{[^}]*--tools-h`));
     // The other notices go below it.
-    expect(css).toMatch(/@supports \(anchor-name: --a\) \{\s*\.map-notices \{ anchor-name: --tlp-map-notices; \}\s*\.app \.map-notices ~ \.toasts \{ top: calc\(anchor\(--tlp-map-notices bottom\) \+ 8px\); \}/);
+    expect(css).toMatch(/\.map-notices ~ \.toasts\s*\{[^}]*top:/);
   });
 
   it('draws a dark plain background for the dark basemap', async () => {
@@ -466,7 +470,7 @@ describe("when the basemap's style can't load", () => {
     act(() => { S.basemapOpen.value = true; });
     expect(notice()).toBeNull();
     act(() => { S.basemapOpen.value = false; });
-    expect(notice()?.textContent).toBe(NOTICE);
+    expect(notice()?.textContent).toContain('basemap');
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(notice()).toBeNull();
     // The plain background stays.

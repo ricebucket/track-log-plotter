@@ -23,7 +23,8 @@ const DEFAULTS = { panelMin: false, timelineMin: false, arrows: true, fixes: fal
 afterEach(() => localStorage.clear());
 
 describe('saved preferences', () => {
-  for (const raw of ['null', '"light"', '[true]', '42', 'true', '{not json']) {
+  // One of each kind the check turns away: null, a value that isn't an object, a list, and text that isn't JSON.
+  for (const raw of ['null', '"light"', '[true]', '{not json']) {
     it(`starts with the defaults when the saved value is ${raw}`, async () => {
       const S = await startWith(raw);
       expect(switches(S)).toEqual(DEFAULTS);

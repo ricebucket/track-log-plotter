@@ -6,6 +6,10 @@ export default mergeConfig(viteConfig, defineConfig({
     include: ['tests/unit/**/*.test.ts', 'tests/component/**/*.test.tsx'],
     environment: 'node',
     setupFiles: ['tests/setup.ts'],
+    // How quickly the app works is checked only in tests/unit/performance.test.ts. Everywhere else a test fails on its
+    // results, not its speed: a GitHub runner counting coverage takes several times as long as a laptop over the
+    // heaviest tests (5,000 ms, Vitest's limit, wasn't enough for one), and a test that hangs still fails.
+    testTimeout: 30_000,
     // Process the Testing Library helper with Vite so its preact import is
     // deduped to the repo's copy instead of the one beside the tools.
     server: { deps: { inline: [/@testing-library\/preact/] } },

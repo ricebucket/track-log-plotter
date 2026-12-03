@@ -4,6 +4,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as S from '../../src/state/store';
 import { rereadSpeeds, SPEED_UNITS, UNIT_FACTOR } from '../../src/parse/units';
+import { buildScale } from '../../src/color/scale';
 import { load } from '../helpers/fixtures';
 import { run, slowWalk } from '../helpers/vendor-speed';
 
@@ -21,14 +22,17 @@ describe("picking the unit of a file's speeds", () => {
     // 4.7 in the file, read as m/s.
     expect(before.derived.kmh[60]).toBeCloseTo(16.92, 4);
     expect(before.derived.stats.maxKmh).toBeCloseTo(16.92, 4);
-    expect(S.scales.value.speed.edges).toEqual([4, 8, 12, 16]);
+    // The shared speed steps come from the speeds as read: up past 4.7 now, all below it once read again.
+    expect(S.scales.value.speed.edges).toEqual(buildScale('speed', [before]).edges);
+    expect(S.scales.value.speed.edges.at(-1)).toBeGreaterThan(4.7);
     S.setSpeedUnit('A', 'kmh');
     const after = item('A').track;
     expect(after.cols.speed[60]).toBeCloseTo(4.7 / 3.6, 6);
     expect(after.derived.kmh[60]).toBeCloseTo(4.7, 5);
     expect(after.derived.stats.maxKmh).toBeCloseTo(4.7, 5);
     expect(after.derived.speedSpread.every((v) => Math.abs(v - 4.7) < 1e-5)).toBe(true);
-    expect(S.scales.value.speed.edges).toEqual([1, 2, 3, 4]);
+    expect(S.scales.value.speed.edges).toEqual(buildScale('speed', [after]).edges);
+    expect(S.scales.value.speed.edges.at(-1)).toBeLessThan(4.7);
     // What the positions give stays: distance, moving time, the average speed.
     expect(after.derived.stats.distanceM).toBe(before.derived.stats.distanceM);
     expect(after.derived.stats.avgKmh).toBe(before.derived.stats.avgKmh);

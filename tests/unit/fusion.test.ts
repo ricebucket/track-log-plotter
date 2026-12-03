@@ -157,8 +157,10 @@ describe('Columbus Fusion logs', () => {
     const p = parseFusion(HEAD + 'T,260614,130500,40.7681,-73.9812,25,10,90,7\r\n,,130501,40.7682,-73.9811,25,10,90,,\r\n,,130502,40.7683,-73.9810,25,10,90\r\n');
     expect(p.cols.n).toBe(1);
     expect(p.problems).toEqual([{ kind: 'badRows', count: 2, line: 3 }]);
-    expect(problemTitle(p.problems[0])).toBe('2 rows skipped');
-    expect(problemBody(p.problems[0])).toBe('Starting at line 3, rows with the wrong number of fields were skipped.');
+    expect(problemTitle(p.problems[0])).toMatch(/^2 rows\b/);
+    expect(problemBody(p.problems[0])).toContain('line 3');
+    // Rows, not the stray bytes of NMEA.
+    expect(problemTitle(p.problems[0]) + problemBody(p.problems[0])).not.toMatch(/byte/i);
   });
 
   it('reads rows that end in a comma', () => {
@@ -223,11 +225,6 @@ describe('Columbus Fusion logs', () => {
     // Past midnight by its time, but it isn't a fix: the fix after it is still on the same day.
     const p = parseFusion(HEAD + 'T,260614,150000,40.7681,-73.9812,25,10,90\r\n,,000000,,,25,10,90\r\n,,150001,40.7682,-73.9811,25,10,90\r\n');
     expect(Array.from(p.cols.t)).toEqual([Date.UTC(2026, 5, 14, 15, 0, 0), Date.UTC(2026, 5, 14, 15, 0, 1)]);
-  });
-
-  it('goes through the same loading as every other file', () => {
-    const r = parseText(HEAD + 'T,260614,130500,40.7681,-73.9812,25,10,90\r\n,,130501,40.7682,-73.9811,25,10,90\r\n', 'log.CSV');
-    expect(r.ok && r.track.format).toBe('fusion');
   });
 
   it('opens a log with positions but no times, in the file\'s order, without a timeline', () => {

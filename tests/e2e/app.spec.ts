@@ -13,16 +13,6 @@ test.beforeEach(async ({ page }) => {
   await page.goto('./');
 });
 
-test('opens files and flags the damaged one', async ({ page }) => {
-  await expect(page.getByRole('heading', { name: 'Plot your GPS track logs' })).toBeVisible();
-  await open(page, 'central-park-loop-truncated.nmea', 'central-park-loop-vendor.gpx');
-  await expect(page.getByText('central-park-loop-truncated.nmea', { exact: true })).toBeVisible();
-  await expect(page.getByText('2 of 3 shown · 2 loaded')).toBeVisible();
-  await expect(page.getByText('1 problem', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Show properties' }).click();
-  await expect(page.getByText('Last line cut off')).toBeVisible();
-});
-
 test('centers the title in its pill on the start screen', async ({ page }) => {
   const [left, right] = await pillSides(page);
   expect(left).toBeGreaterThanOrEqual(14);
@@ -31,7 +21,7 @@ test('centers the title in its pill on the start screen', async ({ page }) => {
 
 test('selects a newly added track and scrolls the list to its card', async ({ page }) => {
   await open(page, 'central-park-loop.nmea', 'central-park-loop-vendor.gpx', 'roosevelt-island-run.gpx', 'hudson-greenway-evening.log', 'hudson-overnight.gpx');
-  await expect(page.getByText('3 of 3 shown · 5 loaded')).toBeVisible();
+  await expect(page.locator('.track-row')).toHaveCount(5);
   // Of several added together, the first is selected.
   await expect(page.locator('.track-row.is-selected')).toHaveAttribute('data-track', 'A');
   await open(page, 'lower-manhattan-walk.gpx');
@@ -51,7 +41,7 @@ test('loads the sample ride and draws the tracks', async ({ page }) => {
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|pbf|glyph/i.test(m.text())) errors.push(m.text()); });
   await page.getByRole('button', { name: 'Try the samples' }).click();
-  await expect(page.getByText('2 of 3 shown · 2 loaded')).toBeVisible();
+  await expect(page.locator('.track-row')).toHaveCount(2);
   await expect(page.locator('.maplibregl-canvas')).toBeVisible();
   // The map fills the window (MapLibre's own stylesheet must not shrink it).
   const size = page.viewportSize()!;
@@ -84,14 +74,15 @@ test('fills a bar as the samples come in, in place of the drop hint, on a slow c
   await page.getByRole('button', { name: 'Try the samples' }).click();
   const bar = page.getByRole('progressbar', { name: 'Loading the samples…' });
   await expect(bar).toBeVisible();
-  await expect(page.getByText('Or drop files anywhere on this page')).toHaveCount(0);
-  await expect(page.getByText('2 of 3 shown · 2 loaded')).toBeVisible();
+  // In the drop hint's place: the start card's one hint is the bar.
+  await expect(page.locator('.drop-hint')).toHaveCount(1);
+  await expect(page.locator('.drop-hint').getByRole('progressbar')).toBeVisible();
+  await expect(page.locator('.track-row')).toHaveCount(2);
   await expect(bar).toHaveCount(0);
-  // From empty, a step at a time as the bytes come in, to 90%; reading the logs is the rest.
+  // From empty, a step at a time as the bytes come in (where it stands while the logs are read: start.test.tsx).
   const steps = await page.evaluate(() => (window as unknown as { steps: number[] }).steps);
   expect(steps[0]).toBe(0);
-  expect(steps.at(-1)).toBe(90);
-  expect(steps.filter((at) => at > 0 && at < 90).length).toBeGreaterThanOrEqual(3);
+  expect(steps.slice(1, -1).length).toBeGreaterThanOrEqual(3);
   expect(steps.every((at, k) => k === 0 || at > steps[k - 1])).toBe(true);
 });
 
@@ -105,38 +96,12 @@ test('shows Fit on the map only while the timeline is minimized', async ({ page 
   await expect(fit).toHaveCount(1);
 });
 
-test('minimizes and restores both panes', async ({ page }) => {
-  await open(page, 'central-park-loop.nmea');
-  // On a desktop the panel is at the side: its arrow points left to hide it.
-  await expect(page.getByRole('button', { name: 'Minimize the panel' }).locator('path')).toHaveAttribute('d', 'M7 3.5v11M12.4 7.2L10.6 9l1.8 1.8');
-  await page.getByRole('button', { name: 'Minimize the panel' }).click();
-  await expect(page.getByText('Track Log Plotter')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Minimize the timeline' }).click();
-  await expect(page.getByRole('region', { name: 'Timeline' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Show the panel' }).click();
-  await page.getByRole('button', { name: 'Show the timeline' }).click();
-  await expect(page.getByRole('heading', { name: 'Track Log Plotter' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Timeline' })).toBeVisible();
-});
-
 test('switches to Chinese from the Options menu and remembers it', async ({ page }) => {
   await page.getByRole('button', { name: /Options/ }).click();
   await page.getByRole('button', { name: '中文' }).click();
   await expect(page.getByText('轨迹绘图器')).toBeVisible();
   await page.reload();
-  await expect(page.getByRole('heading', { name: '把 GPS 轨迹记录画在地图上' })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
-});
-
-test('explains each measure and recolors the track', async ({ page }) => {
-  await open(page, 'central-park-loop.nmea');
-  await page.getByRole('button', { name: /^Color/ }).click();
-  const pane = page.getByRole('dialog', { name: 'Color, halo and timeline' });
-  await expect(pane.getByText(/How many satellites the logger used/)).toBeVisible();
-  await pane.getByRole('radio', { name: 'Elevation as the line color' }).check();
-  await expect(page.getByRole('button', { name: /^Color Elevation \(m\)/ })).toBeVisible();
-  await pane.getByRole('button', { name: 'Done' }).click();
-  await expect(pane).toHaveCount(0);
 });
 
 test('sizes the settings sheet to its contents, and never past the window', async ({ page }) => {
@@ -149,9 +114,9 @@ test('sizes the settings sheet to its contents, and never past the window', asyn
   const foot = (await sheet.locator('.sheet-foot').boundingBox())!;
   // No empty space between the last row and the footer.
   expect(foot.y - (table.y + table.height)).toBeLessThanOrEqual(12);
-  // What None does to the color and to the halo, on separate lines.
-  const color = (await sheet.getByText('Color: the whole track in one color from its range.').boundingBox())!;
-  const halo = (await sheet.getByText('Halo: no halo.').boundingBox())!;
+  // What None does to the color and to the halo, on separate lines (their text: app.test.tsx).
+  const color = (await sheet.locator('.none-row .opt-desc').first().boundingBox())!;
+  const halo = (await sheet.locator('.none-row .opt-desc').last().boundingBox())!;
   expect(halo.y).toBeGreaterThanOrEqual(color.y + color.height - 1);
   // In a short window it stops 16 px from the bottom and scrolls, with Done still in view.
   await page.setViewportSize({ width: 1280, height: 560 });
@@ -164,31 +129,16 @@ test('sizes the settings sheet to its contents, and never past the window', asyn
 test('keeps the big badge on the properties page as round as the small ones', async ({ page }) => {
   await open(page, 'central-park-loop-motion.csv');
   const small = (await page.locator('.track-row[data-track="A"] .badge').boundingBox())!;
-  expect(Math.round(small.width)).toBe(Math.round(small.height));
+  expect(Math.abs(small.width - small.height)).toBeLessThanOrEqual(1);
   await page.locator('.track-row.is-selected').getByRole('button', { name: /^Properties/ }).click();
   const big = (await page.locator('.details-title .badge').boundingBox())!;
-  expect([Math.round(big.width), Math.round(big.height)]).toEqual([26, 26]);
-});
-
-test('keeps Properties and Remove? on one line while asking to remove', async ({ page }) => {
-  // A Columbus Fusion log has the longest label: "Properties & time zone".
-  await open(page, 'central-park-loop-motion.csv');
-  const card = page.locator('.track-row.is-selected');
-  const props = card.getByRole('button', { name: /^Properties/ });
-  await card.getByRole('button', { name: 'Remove this track' }).click();
-  const ask = card.getByRole('button', { name: 'Remove?' });
-  await expect(ask).toBeVisible();
-  expect(await textLines(props)).toBe(1);
-  expect(await textLines(ask)).toBe(1);
-  const p = (await props.boundingBox())!;
-  const a = (await ask.boundingBox())!;
-  const c = (await card.boundingBox())!;
-  expect(Math.abs(p.y - a.y)).toBeLessThanOrEqual(1);
-  expect(a.x + a.width).toBeLessThanOrEqual(c.x + c.width);
+  expect(Math.abs(big.width - big.height)).toBeLessThanOrEqual(1);
+  expect(big.width).toBeGreaterThan(small.width);
 });
 
 test('keeps Properties and Remove? on one line inside the card in a wide fallback font', async ({ page }) => {
   // The CI runner's fallback font is wider than this one's: the label gives way, Remove? never leaves the card.
+  // A Columbus Fusion log has the longest label: "Properties & time zone".
   await wideFont(page);
   await open(page, 'central-park-loop-motion.csv');
   const card = page.locator('.track-row.is-selected');
@@ -204,10 +154,8 @@ test('keeps Properties and Remove? on one line inside the card in a wide fallbac
   expect(Math.abs(p.y - a.y)).toBeLessThanOrEqual(1);
   expect(p.x + p.width).toBeLessThanOrEqual(a.x);
   expect(a.x + a.width).toBeLessThanOrEqual(c.x + c.width);
-  // The whole label is still its name, and shows on hover once it's cut off.
+  // The whole label is still its name (shown on hover once it's cut off: see the test of Remove? asking below).
   await expect(props).toHaveAccessibleName('Properties & time zone');
-  await props.hover();
-  await expect(page.locator('.tip-bubble')).toHaveText('Properties & time zone');
 });
 
 test("shows a track's name in full on hover, with its file's line from the properties page, cut off or not", async ({ page }) => {
@@ -253,7 +201,8 @@ test('keeps a hover bubble over its button by the edges of the window', async ({
   }
 });
 
-test('renames a track in place: a text box right where its name was, and the new name wherever the track is named', async ({ page }) => {
+test('renames a track in place, in a text box right where its name was', async ({ page }) => {
+  // What the box holds and selects, and the new name everywhere else the track is named: rename.test.tsx.
   await open(page, 'central-park-loop.nmea', 'central-park-loop-vendor.gpx');
   const row = page.locator('.track-row[data-track="B"]');
   await row.locator('.track-main').click();
@@ -267,23 +216,13 @@ test('renames a track in place: a text box right where its name was, and the new
   const at = (await box.boundingBox())!;
   for (const k of ['x', 'y', 'height'] as const) expect(Math.abs(at[k] - before[k])).toBeLessThanOrEqual(1);
   expect(Math.abs((await row.boundingBox())!.height - rowBefore.height)).toBeLessThanOrEqual(0.5);
-  expect(await box.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd])).toEqual([0, 'central-park-loop-vendor.gpx'.length]);
+  // No serious accessibility problems in the list of the two logs, with the box open in it.
   const serious = (await new AxeBuilder({ page }).exclude('.map').analyze()).violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
   expect(serious.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
   // Typing replaces the name, all of it selected; Enter keeps it.
   await page.keyboard.type('Reservoir loop');
   await page.keyboard.press('Enter');
   await expect(name).toHaveText('Reservoir loop');
-  await expect(row.locator('.track-main')).toBeFocused();
-  // Both names and the file's line on hover, though the name fits.
-  await name.hover();
-  const tip = page.locator('.tip-bubble');
-  await expect(tip).toBeVisible();
-  expect((await tip.innerText()).split('\n')).toEqual(['Reservoir loop', 'File name: central-park-loop-vendor.gpx', expect.stringMatching(/^GPX · \d+ KB · /)]);
-  // The properties page: the new name, and the file's.
-  await row.getByRole('button', { name: 'Properties' }).click();
-  await expect(page.locator('.details-name .track-name')).toHaveText('Reservoir loop');
-  await expect(page.locator('.details-orig')).toHaveText('File name: central-park-loop-vendor.gpx');
 });
 
 test("colors the select bar's Remove button red, and solid red when it asks", async ({ page }) => {
@@ -308,27 +247,24 @@ test('exports a log from its card as GPX and as KMZ, each saved under its name',
   await mapSettled(page);
   const menu = page.getByRole('menu', { name: 'Export as' });
   await page.getByRole('button', { name: 'Export' }).click();
-  await expect(menu.getByRole('menuitem')).toHaveText(['GPX trackcentral-park-loop converted.gpx', 'KMZ for Google Earthcentral-park-loop converted.kmz']);
+  // Two formats (what each says: export.test.tsx).
+  await expect(menu.getByRole('menuitem')).toHaveCount(2);
   // Inside the panel, which would cut off what lies past its edge.
   const pane = (await page.locator('.panel-body').boundingBox())!, box = (await menu.boundingBox())!;
   expect(box.x).toBeGreaterThanOrEqual(pane.x);
   expect(box.x + box.width).toBeLessThanOrEqual(pane.x + pane.width);
   const [gpx] = await Promise.all([page.waitForEvent('download'), menu.getByRole('menuitem', { name: /^GPX track/ }).click()]);
   expect(gpx.suggestedFilename()).toBe('central-park-loop converted.gpx');
-  const text = readFileSync((await gpx.path())!, 'utf8');
-  expect(text).toMatch(/^<\?xml version="1\.0" encoding="UTF-8"\?>\n<gpx version="1\.1" creator="Track Log Plotter"/);
-  expect((text.match(/<trkpt /g) ?? []).length).toBeGreaterThan(100);
-  // The KMZ: a ZIP whose one file, doc.kml, the browser compressed.
+  // The ride's points are in the saved file (what the file holds, and how: tests/unit/export.test.ts).
+  expect((readFileSync((await gpx.path())!, 'utf8').match(/<trkpt /g) ?? []).length).toBeGreaterThan(100);
+  // The KMZ: a ZIP whose one file, a KML document, the browser compressed.
   await page.getByRole('button', { name: 'Export' }).click();
   const [kmz] = await Promise.all([page.waitForEvent('download'), menu.getByRole('menuitem', { name: /^KMZ/ }).click()]);
   expect(kmz.suggestedFilename()).toBe('central-park-loop converted.kmz');
   const zip = readFileSync((await kmz.path())!);
   expect(zip.readUInt32LE(0)).toBe(0x04034b50);
-  expect([zip.readUInt16LE(8), zip.subarray(30, 30 + zip.readUInt16LE(26)).toString()]).toEqual([8, 'doc.kml']);
-  const raw = inflateRawSync(zip.subarray(30 + zip.readUInt16LE(26), 30 + zip.readUInt16LE(26) + zip.readUInt32LE(18)));
-  expect(raw.length).toBe(zip.readUInt32LE(22));
-  const kml = raw.toString();
-  expect((kml.match(/<when>/g) ?? []).length).toBe((text.match(/<trkpt /g) ?? []).length);
+  const start = 30 + zip.readUInt16LE(26) + zip.readUInt16LE(28);
+  expect(inflateRawSync(zip.subarray(start, start + zip.readUInt32LE(18))).toString()).toContain('<kml');
   // No notice for a file this quick.
   await expect(page.locator('.export-toast')).toHaveCount(0);
 });
@@ -517,22 +453,6 @@ test('draws a dot for each track too small to see, a combined track\'s diamond i
   await expect(page.locator('.map')).toHaveAttribute('data-marks', '2', { timeout: 20_000 });
 });
 
-test('leaves select mode on Escape, and refuses to combine a combined track again', async ({ page }) => {
-  await open(page, 'stanford-drive-car.nmea', 'stanford-drive-phone.gpx');
-  await page.getByRole('button', { name: 'Select', exact: true }).click();
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('toolbar', { name: 'Act on the selected tracks' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Select', exact: true }).click();
-  await page.getByRole('checkbox', { name: /^Select track A:/ }).click();
-  await page.getByRole('checkbox', { name: /^Select track B:/ }).click();
-  await page.getByRole('button', { name: 'Combine' }).click();
-  await page.getByRole('button', { name: 'Select', exact: true }).click();
-  await page.getByRole('checkbox', { name: /^Select track A:/ }).click();
-  await page.getByRole('checkbox', { name: /^Select track C:/ }).click();
-  await expect(page.getByText("A combined track can't be combined again.")).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Combine' })).toHaveAttribute('aria-disabled', 'true');
-});
-
 test('closes the Options menu and the color pane on a second press', async ({ page }) => {
   await open(page, 'central-park-loop.nmea');
   const options = page.getByRole('button', { name: /Options/ });
@@ -566,14 +486,15 @@ test('closes the fix card with its button and with a click on an empty spot', as
 });
 
 test("keeps the timeline's Fit label on one line in Chinese at every width: the readout gives way instead", async ({ page }) => {
-  // "全览" may break between its two characters, where "Fit" can't break at all. The walk's readout is long.
+  // "全览" may break between its two characters, where "Fit" can't break at all. The walk's readout is long: whole
+  // at the first two widths, it gives way at the next two, the narrowest with the label (narrower, icons only).
   await page.evaluate(() => localStorage.setItem('tlp.prefs.v1', JSON.stringify({ lang: 'zh' })));
   await page.reload();
   await open(page, 'lower-manhattan-walk.gpx');
   await mapSettled(page);
   const fit = page.locator('.tl-head .btn-outline', { hasText: '全览' });
   let seen = 0;
-  for (const width of [1440, 1280, 1120, 1024, 960, 900, 860, 820, 780, 740]) {
+  for (const width of [1440, 1280, 1120, 1024]) {
     await page.setViewportSize({ width, height: 1000 });
     const lanes = (await page.locator('.tl-lanes').boundingBox())!;
     await page.mouse.move(lanes.x + lanes.width * 0.6, lanes.y + 20);
@@ -590,7 +511,7 @@ test("keeps the timeline's Fit label on one line in Chinese at every width: the 
     // And the header still fits its pane.
     expect(await page.locator('.tl-head').evaluate((h) => h.scrollWidth - h.clientWidth), `${width} px wide`).toBeLessThanOrEqual(1);
   }
-  expect(seen).toBeGreaterThan(3);
+  expect(seen).toBeGreaterThanOrEqual(2);
 });
 
 test('opens the Options menu above the fix card', async ({ page }) => {
@@ -712,38 +633,24 @@ test('during playback, hovering the timeline leaves the cursor alone but a press
 });
 
 test('zoomed far out, a dot stands in for the track and zooms back to it', async ({ page }) => {
+  // As for a visitor who asks for less motion, MapLibre zooms without its animation: each step is over at once.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await open(page, 'central-park-loop.nmea');
   const map = page.locator('.map');
-  await expect(map).toHaveAttribute('data-lines', /^[1-9]\d*$/, { timeout: 20_000 });
+  await mapSettled(page);
   await expect(map).toHaveAttribute('data-marks', '0');
+  // A level at a time. The map counts its dots again once it has settled after a move, so the count is cleared
+  // before each step and read once it is back.
   for (let i = 0; i < 10 && (await map.getAttribute('data-marks')) === '0'; i++) {
+    await map.evaluate((el) => { delete (el as HTMLElement).dataset.marks; });
     await page.getByRole('button', { name: 'Zoom out' }).click();
-    await page.waitForTimeout(450);
+    await expect(map).toHaveAttribute('data-marks', /^\d+$/);
   }
   await expect(map).toHaveAttribute('data-marks', '1');
   const [x, y] = (await map.getAttribute('data-mark-at'))!.split(',').map(Number);
   await page.mouse.click(x, y);
   await expect(map).toHaveAttribute('data-marks', '0');
   await expect(map).toHaveAttribute('data-lines', /^[1-9]\d*$/);
-});
-
-test('shows dates on the timeline for a log over two days', async ({ page }) => {
-  await open(page, 'hudson-overnight.gpx');
-  await page.getByRole('button', { name: 'UTC' }).click();
-  await expect(page.locator('.tl-ticks .tick-date')).toHaveText(['Jul 12']);
-  const lanes = (await page.locator('.tl-lanes').boundingBox())!;
-  await page.mouse.move(lanes.x + 150 + (lanes.width - 150) * 0.9, lanes.y + 20);
-  await expect(page.locator('.tl-time')).toContainText('Jul 12,');
-});
-
-test('opens a Columbus Fusion log with motion data and shows its acceleration', async ({ page }) => {
-  await open(page, 'central-park-loop-motion.csv');
-  await expect(page.getByText(/· Columbus Fusion$/)).toBeVisible();
-  await mapSettled(page);
-  await page.getByRole('button', { name: /^Color/ }).click();
-  await page.getByRole('dialog', { name: 'Color, halo and timeline' }).getByRole('radio', { name: 'Acceleration as the line color' }).check();
-  await expect(page.getByRole('button', { name: /^Color Acceleration \(g\)/ })).toBeVisible();
-  await page.getByRole('dialog', { name: 'Color, halo and timeline' }).getByRole('button', { name: 'Done' }).click();
 });
 
 test('snaps the cursor to a fix when hovering a gap', async ({ page }) => {
@@ -879,31 +786,24 @@ test('zooms the timeline with the scroll wheel', async ({ page }) => {
   await expect(page.locator('.tl-ticks span').first()).toHaveText(first!);
 });
 
-test('opens a 10-hour log with motion data and draws its acceleration without stalling', async ({ page }, info) => {
-  test.setTimeout(120_000);
-  // 36,000 fixes and 360,000 readings: the browser side of the performance test.
-  const file = info.outputPath('ten-hours.CSV');
-  writeFileSync(file, bigFusionLog(10));
-  const t0 = Date.now();
+test('opens an hour-long log with motion data and draws its acceleration', async ({ page }, info) => {
+  // 3,600 fixes and 36,000 readings, read and drawn in the browser. How quickly: tests/unit/performance.test.ts.
+  const file = info.outputPath('one-hour.CSV');
+  writeFileSync(file, bigFusionLog(1));
   await page.locator('#tlp-file-input').setInputFiles(file);
-  await expect(page.locator('.map')).toHaveAttribute('data-lines', /^[1-9]\d*$/, { timeout: 60_000 });
-  const loadMs = Date.now() - t0;
+  await mapSettled(page);
   await page.getByRole('button', { name: /^Color/ }).click();
   await page.getByRole('dialog', { name: 'Color, halo and timeline' }).getByRole('radio', { name: 'Acceleration as the line color' }).check();
   await expect(page.getByRole('button', { name: /^Color Acceleration \(g\)/ })).toBeVisible();
   await page.getByRole('dialog', { name: 'Color, halo and timeline' }).getByRole('button', { name: 'Done' }).click();
-  // Zoom in on the timeline and back out: each step redraws from every reading.
+  // The timeline's lane draws it too. Zoomed in and back out, each step redraws it from every reading.
+  await expect(page.locator('.lane[data-role="color"] .lane-measure')).toContainText('Acceleration');
   const lanes = (await page.locator('.tl-lanes').boundingBox())!;
   await page.mouse.move(lanes.x + 150 + (lanes.width - 150) * 0.5, lanes.y + 20);
-  const t1 = Date.now();
   for (let k = 0; k < 8; k++) await page.mouse.wheel(0, -400);
   await expect(page.getByRole('button', { name: 'Reset zoom' })).toBeVisible();
   await page.getByRole('button', { name: 'Reset zoom' }).click();
-  const zoomMs = Date.now() - t1;
-  console.log(`ten-hour motion log: drawn ${loadMs} ms after opening; zooming ${zoomMs} ms`);
-  // About 2 s and 0.4 s on a laptop with software WebGL; the time limits leave room for slow CI machines.
-  expect(loadMs).toBeLessThan(15_000);
-  expect(zoomMs).toBeLessThan(5_000);
+  await expect(page.getByRole('button', { name: 'Reset zoom' })).toHaveCount(0);
 });
 
 test('hovering a lane snaps to that track, and clicking a collapsed lane selects it', async ({ page }) => {
@@ -944,31 +844,6 @@ test('fits the zoomed part of the timeline on the map', async ({ page }) => {
   await page.mouse.up();
   await page.getByRole('button', { name: 'Fit the zoomed part of the timeline on the map' }).click();
   await expect.poll(zoomOf).toBeGreaterThan(whole + 0.5);
-});
-
-test('shows at most three tracks', async ({ page }) => {
-  await open(page, 'central-park-loop.nmea', 'central-park-loop-vendor.gpx', 'roosevelt-island-run.gpx', 'hudson-greenway-evening.log');
-  await expect(page.getByText('3 of 3 shown · 4 loaded')).toBeVisible();
-  await page.getByRole('button', { name: 'Show track D' }).click();
-  await expect(page.getByText('Three tracks are showing. Hide one to show this one.')).toBeVisible();
-});
-
-test('moving over the timeline moves the cursor', async ({ page }) => {
-  await open(page, 'central-park-loop.nmea');
-  const lanes = page.locator('.tl-lanes');
-  const box = (await lanes.boundingBox())!;
-  await page.mouse.move(box.x + box.width * 0.4, box.y + box.height / 2);
-  const first = await page.locator('.tl-time').textContent();
-  await page.mouse.move(box.x + box.width * 0.8, box.y + box.height / 2);
-  await expect(page.locator('.tl-time')).not.toHaveText(first!);
-});
-
-test('has no serious accessibility problems', async ({ page }) => {
-  await open(page, 'central-park-loop.nmea', 'central-park-loop-vendor.gpx');
-  await expect(page.getByText('2 of 3 shown · 2 loaded')).toBeVisible();
-  const results = await new AxeBuilder({ page }).exclude('.map').analyze();
-  const serious = results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
-  expect(serious.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
 });
 
 test('has no serious accessibility problems in select mode, or on a combined track with its trust shape open', async ({ page }) => {

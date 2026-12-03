@@ -5,7 +5,7 @@ import { nmeaChecksum, parseNmea } from '../../src/parse/nmea';
 import { noteText } from '../../src/ui/labels';
 import { explain } from '../../src/ui/computedText';
 import { translate } from '../../src/i18n/i18n';
-import { fixture, fixtureNames } from '../helpers/fixtures';
+import { fixture } from '../helpers/fixtures';
 
 describe('loading files', () => {
   it('detects the format from the content first', () => {
@@ -15,12 +15,7 @@ describe('loading files', () => {
     expect(detectFormat('hello', 'x.csv')).toBeNull();
   });
 
-  it('loads every fixture', () => {
-    for (const name of fixtureNames()) {
-      const r = parseText(fixture(name), name);
-      expect(r.ok, name).toBe(true);
-    }
-  });
+  // That every fixture loads is checked by the privacy guard (tests/unit/privacy.test.ts), which loads each one.
 
   it('refuses empty, unknown and oversized files', () => {
     expect(parseText('', 'a.gpx')).toEqual({ ok: false, file: 'a.gpx', error: 'empty' });
@@ -76,13 +71,16 @@ describe('loading files', () => {
     // No speed at all: the note as before. Speed at half the fixes or more: speed from the file, and no note.
     expect(speedNotes(lines.filter((l) => l.includes('GGA')).join('\n') + '\n', 'walk.nmea')).toEqual([{ kind: 'speedDerived' }]);
     expect(speedNotes(gpx.replace(/<\/time><\/trkpt>/g, '</time><speed>1.1</speed></trkpt>'), 'walk.gpx')).toEqual([]);
-    expect(noteText({ kind: 'speedPartial', percent: 33 })).toBe('The file gives speed at only 33% of fixes, so speed is worked out from positions and times.');
-    expect(translate('zh', 'note.speedPartial', { n: 33 })).toBe('文件只在 33% 的定位点上给出速度，因此速度根据位置和时间计算。');
+    expect(noteText({ kind: 'speedPartial', percent: 33 })).toContain('33%');
+    const zh = translate('zh', 'note.speedPartial', { n: 33 });
+    expect(zh).toContain('33%');
+    expect(zh).not.toBe(translate('en', 'note.speedPartial', { n: 33 }));
     // The calculator's explanation beside speed says the same: "This file has no speed" was wrong for these.
     const partial = parseText(gpx, 'walk.gpx'), none = parseText(lines.filter((l) => l.includes('GGA')).join('\n') + '\n', 'walk.nmea');
     if (!partial.ok || !none.ok) throw new Error('not read');
-    expect(explain.speedDerived(partial.track)).toBe('This file gives speed at only 40% of its fixes, so speed is worked out from the distance and time between neighboring fixes.');
-    expect(explain.speedDerived(none.track)).toBe('This file has no speed, so speed is worked out from the distance and time between neighboring fixes.');
+    expect(explain.speedDerived(partial.track)).toContain('40%');
+    expect(explain.speedDerived(partial.track)).not.toContain('no speed');
+    expect(explain.speedDerived(none.track)).toContain('no speed');
     expect(explain.maxSpeed(true, partial.track)).toContain('only 40% of its fixes');
   });
 

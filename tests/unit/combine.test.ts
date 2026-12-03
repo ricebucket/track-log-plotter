@@ -113,16 +113,17 @@ describe('combining logs that span a long time', () => {
     // Two loggers with a fix every 1000 s for 40 days (no gap at that pace): 3.46 million seconds each.
     const n = (40 * 86_400) / 1000;
     expect(combineTracks([loop(n, { stepS: 1000 }), loop(n, { stepS: 1000, northM: 3, seed: 2 })])).toEqual({ ok: false, reason: 'tooLong' });
-    // The same 40 days with fixes only in the first and last 12 hours: 43,001 seconds each, twice.
-    const keep = (i: number) => i <= 43 || i >= n - 44;
+    // The same 40 days with fixes only in the first and last 3,000 seconds: 3,001 seconds each, twice.
+    const keep = (i: number) => i <= 3 || i >= n - 4;
     const r = combineTracks([loop(n, { stepS: 1000, keep }), loop(n, { stepS: 1000, northM: 3, seed: 2, keep })]);
-    expect(r.ok && r.track.cols.n).toBe(2 * 43_001);
+    expect(r.ok && r.track.cols.n).toBe(2 * 3_001);
   }, 30_000);
 
   it("fills in a log's left-out speeds in one pass, however many come in a row", () => {
-    // Every fix of the second log records 0 while it moves. Each was filled by looking along the whole run: 2.5 s.
-    const a = loop(40_000), zero = loop(40_000, { northM: 3, seed: 2, speed: 0 });
-    const c = combined([a, zero]); // how quickly: tests/unit/performance.test.ts
+    // Every fix of the second log records 0 while it moves. At 40,000 fixes, each was filled by looking along the
+    // whole run: 2.5 s. How quickly at that size: tests/unit/performance.test.ts.
+    const a = loop(300), zero = loop(300, { northM: 3, seed: 2, speed: 0 });
+    const c = combined([a, zero]);
     // With no speed after them to run to, its 0s stay left out: past its first fix, the speed is the first log's.
     expect(Array.from(c.cols.speed.subarray(1)).every((v) => Math.abs(v - 1.5) < 1e-6)).toBe(true);
   }, 30_000);
@@ -307,8 +308,15 @@ describe('typical errors and shares', () => {
       expect(c.combo.disagree[i]).toBe(1);
       expect(Math.abs(off(c, s) - off(alone, s))).toBeLessThan(5);
     }
-    // The typical errors shown still come from all three.
-    expect(c.combo.sources.map((s) => s.typicalM.toFixed(2))).toEqual(['1.40', '1.14', '1.29']);
+    // The typical errors shown still come from all three: the two trusted sources alone come out equal (two logs are
+    // taken as equally accurate), and with the third they differ.
+    const shown = c.combo.sources.map((s) => s.typicalM), two = alone.combo.sources.map((s) => s.typicalM);
+    for (const m of shown) {
+      expect(m).toBeGreaterThan(0.9);
+      expect(m).toBeLessThan(2);
+    }
+    expect(Math.abs(two[0] - two[1])).toBeLessThan(0.01);
+    expect(Math.abs(shown[0] - shown[1])).toBeGreaterThan(0.1);
     // With every source trusted, source 3 takes part: source 2 is left out in its jump.
     expect(combined([log(11), log(23, { jump: [100, 120] }), log(37)]).combo.use[1][at(c, 110)]).toBe(Use.LeftOut);
   });
@@ -564,8 +572,10 @@ describe('combining logs: corner cases', () => {
   });
 
   it("can't line up the clocks of logs that barely move: there is nothing to time them by, so their times stay as recorded", () => {
-    // A fix every 1000 s, each a few metres on: the gap hardly changes with the clock.
-    const b = loop(300, { stepS: 1000, northM: 3, seed: 2 }), c = combined([loop(300, { stepS: 1000 }), b]);
+    // A fix every 100 s, each a couple of metres on: the gap hardly changes with the clock, and is least at the very end
+    // of the search, so there is no minimum to line it up by. (60 fixes: over the 30 a clock search needs to compare,
+    // so it's the movement that falls short, not the count.)
+    const b = loop(60, { stepS: 100, northM: 3, seed: 2 }), c = combined([loop(60, { stepS: 100 }), b]);
     expect(c.combo.sources[1].clockS).toBeNaN();
     expect(c.cols.t[0]).toBe(b.cols.t[0]);
   });

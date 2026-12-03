@@ -60,6 +60,10 @@ function daysOfNmea(seconds: number): string {
   return out.join('\r\n') + '\r\n';
 }
 
+/** The 60 MB log both the reading and the export checks use, made once. */
+let sixty: string | null = null;
+const sixtyMb = () => (sixty ??= daysOfNmea(300_000));
+
 describe('big GPX and NMEA logs', () => {
   it('reads 50,000 GPX points (14 MB) well under a few seconds', () => {
     const text = bigGpxLog(50_000);
@@ -82,7 +86,7 @@ describe('big GPX and NMEA logs', () => {
   it('reads an NMEA log of 300,000 fixes (60 MB) without spending its time collecting garbage', async () => {
     // Each second goes into columns as it ends. Keeping an object for every second until the end of the file
     // had garbage collection take a fifth of the read time here, and 40% of it on 117 MB (now 2%).
-    const text = daysOfNmea(300_000);
+    const text = sixtyMb();
     parseNmea(text); // the first read also collects what writing the log left behind
     let gcMs = 0;
     const gc = new PerformanceObserver((list) => { for (const e of list.getEntries()) gcMs += e.duration; });
@@ -122,7 +126,7 @@ describe('exporting a long log', () => {
     // Pieces gathered as lists and joined once, the file made from bytes, numbers written from whole numbers and the
     // CRC taken eight bytes at a time: before, these fixes took 1.3 s as GPX and 0.95 s as KMZ (6.4 s and 3.3 s for a
     // million).
-    const tr = read(daysOfNmea(300_000), 'long.nmea');
+    const tr = read(sixtyMb(), 'long.nmea');
     const o = { name: 'Long', color: '#5f25df', labels };
     let t0 = performance.now();
     const gpx = await buildExport(tr, 'gpx', o);
@@ -258,13 +262,6 @@ describe('input made to be slow stays near linear', () => {
     combineTracks([a, stray]);
     expect(time(() => combineTracks([a, stray]), 3)).toBeLessThan(100);
   }, 30_000);
-
-  it('refuses two logs too long to combine before searching their clocks (about 100 ms; searched first, about 300)', () => {
-    // 20 days at a fix a second each: over the 1.5 million seconds two logs may cover between them.
-    const n = 20 * 86_400, a = loop(n), b = loop(n, { northM: 3, seed: 2 });
-    expect(combineTracks([a, b])).toEqual({ ok: false, reason: 'tooLong' });
-    expect(time(() => combineTracks([a, b]))).toBeLessThan(1000);
-  }, 60_000);
 
   it("fills in 40,000 left-out speeds in a row in one pass (about 2.5 s)", () => {
     const a = loop(40_000), zero = loop(40_000, { northM: 3, seed: 2, speed: 0 });

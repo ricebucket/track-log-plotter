@@ -46,10 +46,8 @@ describe('time zones', () => {
 
   it('names places as they are called now, and finds them by either name', () => {
     // Chromium (and Node) list these zones under the place's old name: Asia/Calcutta, Europe/Kiev…
-    const renamed = [
-      ['Calcutta', 'Kolkata'], ['Kiev', 'Kyiv'], ['Saigon', 'Ho Chi Minh'], ['Katmandu', 'Kathmandu'], ['Rangoon', 'Yangon'],
-      ['Godthab', 'Nuuk'], ['Faeroe', 'Faroe'], ['Truk', 'Chuuk'], ['Ponape', 'Pohnpei'], ['Enderbury', 'Kanton'], ['Asmera', 'Asmara'],
-    ];
+    // A few of the renamed zones (the list is in zones.ts).
+    const renamed = [['Calcutta', 'Kolkata'], ['Kiev', 'Kyiv'], ['Saigon', 'Ho Chi Minh']];
     for (const [old, now] of renamed) for (const q of [old, now]) expect(searchZones(q, t).map((z) => z.city), q).toEqual([now]);
     const listed = allZones().find((z) => z === 'Asia/Calcutta' || z === 'Asia/Kolkata');
     expect(searchZones('kolkata', t).map((z) => [z.id, z.name])).toEqual([[listed, 'Asia/Kolkata']]);

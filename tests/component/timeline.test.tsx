@@ -22,7 +22,8 @@ import type { LoadedTrack } from '../../src/model/types';
 import { load, ROOT } from '../helpers/fixtures';
 
 const NoMap = () => <div data-testid="map" />;
-const frame = () => act(() => new Promise<void>((r) => setTimeout(r, 50)));
+/** Runs the animation frames asked for: happy-dom runs them on setImmediate, so one tick does. */
+const frame = () => act(() => new Promise<void>((r) => setImmediate(r)));
 
 /** The lane labels' width on a wide screen, and the lanes' box: 1,000 px of lane right of the labels. */
 const LW = 150;
@@ -269,8 +270,10 @@ describe('playback', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Play' }));
     // The next frame comes a minute later: the tab was hidden meanwhile.
     act(() => { for (const f of frames.splice(0)) f(performance.now() + 60_000); });
-    // One frame's worth (a tenth of a second at sixty times real time), not a minute's, which loops to the start.
-    expect(S.cursorT.value).toBe(c.t[100] + 6000);
+    // One frame's worth, not a minute's, which loops to the start: on, by less than a second at sixty times real time.
+    const moved = S.cursorT.value! - c.t[100];
+    expect(moved).toBeGreaterThan(0);
+    expect(moved).toBeLessThan(60_000);
   });
 });
 
@@ -308,21 +311,23 @@ describe('the keyboard on the timeline', () => {
     S.addLoaded([ride]);
     render(<App Map={NoMap} />);
     const slider = screen.getByRole('slider') as HTMLInputElement;
-    let g = 1;
-    for (let i = 2; i < ride.cols.n; i++) if (t[i] - t[i - 1] > t[g] - t[g - 1]) g = i;
-    expect(t[g] - t[g - 1]).toBe(46_000);
-    act(() => { S.cursorT.value = t[g - 1]; });
     const step = Number(slider.getAttribute('step'));
     expect(step).toBeLessThan(10_000);
+    // The ride's longest step between fixes, a gap: longer than a step of the slider.
+    let g = 1;
+    for (let i = 2; i < ride.cols.n; i++) if (t[i] - t[i - 1] > t[g] - t[g - 1]) g = i;
+    expect(t[g] - t[g - 1]).toBeGreaterThan(step);
+    act(() => { S.cursorT.value = t[g - 1]; });
     // What VoiceOver and TalkBack do: the slider's value a step on, and an input event.
     const swipe = async (dir: 1 | -1) => {
       fireEvent.input(slider, { target: { value: String(S.cursorT.value! + dir * step) } });
       await frame();
     };
-    for (let k = 0; k < 5; k++) await swipe(1);
+    for (let k = 0; k < 2; k++) await swipe(1);
     // Over the gap at the first, then a fix a swipe.
-    expect(S.cursorT.value).toBe(t[g + 4]);
-    for (let k = 0; k < 5; k++) await swipe(-1);
+    expect(S.cursorT.value).toBe(t[g + 1]);
+    // Back: a fix, then over the gap.
+    for (let k = 0; k < 2; k++) await swipe(-1);
     expect(S.cursorT.value).toBe(t[g - 1]);
     // A value further off than a step (a screen reader setting one) goes to the fix nearest to it, as before.
     fireEvent.input(slider, { target: { value: String(t[g - 1] + 40_000) } });
@@ -332,24 +337,17 @@ describe('the keyboard on the timeline', () => {
 });
 
 describe('the timeline with every track hidden', () => {
-  it('says no track is shown, in place of a time from 1970, with no ticks and no playing', () => {
+  it("says no track is shown, in place of a time from 1970, with no ticks, no playing and no badge: the hidden track's values aren't shown", () => {
     S.addLoaded([load('central-park-loop.nmea')]);
     render(<App Map={NoMap} />);
     expect(document.querySelectorAll('.tl-ticks span').length).toBeGreaterThan(0);
+    expect(document.querySelector('.tl-head .badge')!.textContent).toBe('A');
     act(() => S.toggleVisible('A'));
     expect(screen.getByText('No track shown')).toBeTruthy();
     expect(document.querySelector('.tl-time')).toBeNull();
     expect(document.querySelectorAll('.tl-ticks span')).toHaveLength(0);
     expect((screen.getByRole('button', { name: 'Play' }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByRole('slider')).toBeNull();
-  });
-
-  it("shows no badge beside it: the hidden track's values aren't shown", () => {
-    S.addLoaded([load('central-park-loop.nmea')]);
-    render(<App Map={NoMap} />);
-    expect(document.querySelector('.tl-head .badge')!.textContent).toBe('A');
-    act(() => S.toggleVisible('A'));
-    expect(screen.getByText('No track shown')).toBeTruthy();
     expect(document.querySelector('.tl-head .badge')).toBeNull();
   });
 

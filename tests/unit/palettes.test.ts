@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SINGLE, palette } from '../../src/color/palettes';
+import { SINGLE } from '../../src/color/palettes';
 
 /** OKLab lightness, a and b of a #rrggbb color. */
 function oklab(hex: string): [number, number, number] {
@@ -29,10 +29,5 @@ describe('one-track colors', () => {
       expect(hue(lab[4])).toBeLessThan(115);
     });
   }
-
-  it('are used only while a single track is shown', () => {
-    expect(palette(0, 'speed', false, true)).toEqual(SINGLE.mag.light5);
-    expect(palette(0, 'ele', true, true)).toEqual(SINGLE.mag.dark5);
-    expect(palette(0, 'speed', false, false)).not.toEqual(SINGLE.mag.light5);
-  });
+  // When they're used: scale.test.ts ("palettes").
 });

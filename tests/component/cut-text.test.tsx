@@ -1,19 +1,15 @@
 // @vitest-environment happy-dom
-// Hover text for text cut off with an ellipsis: the full text, only while some is hidden.
-import { beforeEach, describe, expect, it } from 'vitest';
+// Hover text for text cut off with an ellipsis: the full text, only while some is hidden. (A track's name in the list
+// has its hover text always: see rename.test.tsx.)
+import { describe, expect, it } from 'vitest';
 import { fireEvent, render } from '@testing-library/preact';
 import { fullTextIfCut } from '../../src/ui/cutText';
-import { App } from '../../src/ui/App';
-import * as S from '../../src/state/store';
-import { load } from '../helpers/fixtures';
 
 /** Pretends the element shows `shown` pixels of `full` pixels of text (happy-dom lays nothing out). */
 function widths(el: Element, full: number, shown: number) {
   Object.defineProperty(el, 'scrollWidth', { configurable: true, value: full });
   Object.defineProperty(el, 'clientWidth', { configurable: true, value: shown });
 }
-
-beforeEach(() => S.resetForTests());
 
 describe('fullTextIfCut', () => {
   it('sets the full text as the hover text only while the text is cut off', () => {
@@ -39,14 +35,5 @@ describe('fullTextIfCut', () => {
     widths(button.querySelector('.btn-label')!, 180, 90);
     fireEvent.mouseEnter(button);
     expect(button.getAttribute('data-tip')).toBe('Properties & time zone');
-  });
-
-  it('names a track in the list in full in its hover text when it is cut off (and always: see rename.test.tsx)', () => {
-    S.addLoaded([{ ...load('central-park-loop.nmea'), file: 'a-track-log-with-a-name-far-too-long-for-the-panel.nmea' }]);
-    const { container } = render(<App Map={() => <div />} />);
-    const name = container.querySelector('.track-row .track-name')!;
-    widths(name, 420, 180);
-    fireEvent.mouseEnter(name);
-    expect(name.getAttribute('data-tip')!.split('\n')[0]).toBe('a-track-log-with-a-name-far-too-long-for-the-panel.nmea');
   });
 });

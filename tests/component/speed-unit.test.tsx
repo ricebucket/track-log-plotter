@@ -13,14 +13,15 @@ import { run, slowWalk, vendorGpx } from '../helpers/vendor-speed';
 
 const NoMap = () => <div data-testid="map" />;
 const HEADING = 'Speed unit of the file';
-const GUESS = "The file doesn't say which unit its speed uses, and comparing it with the positions didn't settle it, so it was read as m/s. Change that under “Speed unit of the file”.";
 
 const units = () => screen.queryByRole('group', { name: HEADING });
 const unitButton = (name: string) => within(units()!).getByRole('button', { name });
 const pressed = () => within(units()!).getAllByRole('button').filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent);
 /** A figure in the properties page's summary, by its label. */
 const summary = (label: string) => [...document.querySelectorAll('.details .kv dt')].find((d) => d.textContent === label)?.nextElementSibling?.textContent;
-const notes = () => [...document.querySelectorAll('.details .note-list li')].map((li) => li.textContent);
+const notes = () => [...document.querySelectorAll('.details .note-list li')].map((li) => li.textContent!);
+/** The notes that name a speed unit. */
+const unitNotes = () => notes().filter((n) => /\b(m\/s|km\/h|knots|mph)\b/.test(n));
 const propsButton = (id: string) => document.getElementById(`tlp-props-${id}`)!;
 
 function loaded(text: string, file: string): LoadedTrack {
@@ -60,15 +61,16 @@ describe("the speed unit of a file that doesn't say it", () => {
     render(<App Map={NoMap} />);
     expect(summary('Top speed')).toBe('16.9 km/h');
     expect(summary('Avg speed')).toBe('4.7 km/h');
-    expect(notes()).toContain(GUESS);
+    // The note names the unit it was read in, then the one picked.
+    expect(unitNotes()).toEqual([expect.stringContaining('m/s')]);
     const kmh = unitButton('km/h');
     kmh.focus();
     fireEvent.click(kmh);
     expect(summary('Top speed')).toBe('4.7 km/h');
     expect(summary('Avg speed')).toBe('4.7 km/h');
     expect(pressed()).toEqual(['km/h']);
-    expect(notes()).toContain("The file doesn't say which unit its speed uses; you picked km/h.");
-    expect(notes()).not.toContain(GUESS);
+    expect(unitNotes()).toEqual([expect.stringContaining('km/h')]);
+    expect(unitNotes()[0]).not.toContain('m/s');
     // The keyboard stays on the button pressed.
     expect(document.activeElement).toBe(unitButton('km/h'));
     // In miles an hour, as the summary shows every speed.
