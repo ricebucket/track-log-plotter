@@ -10,6 +10,7 @@ import { hint } from '../../src/ui/Computed';
 import { NARROW } from '../../src/ui/hooks';
 import type { LoadedTrack } from '../../src/model/types';
 import { load } from '../helpers/fixtures';
+import { idOf } from '../helpers/letters';
 
 const NoMap = () => <div data-testid="map" />;
 const card = () => document.querySelector('.tooltip') as HTMLElement;
@@ -114,7 +115,7 @@ describe('fix card readings', () => {
     let reads = 0;
     const other: LoadedTrack = { ...base, file: 'second-logger.csv', motion: { get t() { reads++; return base.motion!.t; }, g: base.motion!.g } };
     S.addLoaded([own, other]);
-    S.select('A');
+    S.select(idOf('A'));
     S.cursorT.value = own.cols.t[60];
     tipXY.value = { x: 600, y: 300 };
     render(<App Map={NoMap} />);
@@ -131,7 +132,7 @@ describe("other tracks' rows", () => {
     const ride = load('central-park-loop.nmea'), base = load('central-park-loop-vendor.gpx');
     const later: LoadedTrack = { ...base, file: 'later.gpx', cols: { ...base.cols, t: base.cols.t.map((v) => v + 3_600_000) } };
     S.addLoaded([ride, later]);
-    S.select('A');
+    S.select(idOf('A'));
     S.cursorT.value = ride.cols.t[60];
     tipXY.value = { x: 600, y: 300 };
     render(<App Map={NoMap} />);

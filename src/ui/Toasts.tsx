@@ -21,9 +21,9 @@ export function Toasts() {
       {n && (
         <div class="toast" role="status">
           <IconWarn size={16} />
-          <span>{t('toast.problems', { file: S.nameFor(n.id, n.file), n: n.problems })}</span>
+          <span>{t('toast.problems', { file: S.nameOf(n.id), n: n.problems })}</span>
           <button type="button" class="btn-amber" onClick={() => S.openDetails(n.id)}>{t('toast.showDetails')}</button>
-          <button type="button" class="icon-btn" aria-label={t('common.dismiss')} title={t('common.dismiss')} onClick={() => { S.loadNotice.value = null; }}><IconClose size={14} /></button>
+          <button type="button" class="icon-btn" aria-label={t('common.dismiss')} title={t('common.dismiss')} onClick={S.dismissLoadNotice}><IconClose size={14} /></button>
         </div>
       )}
       {S.dropNotices.value.map((d) => <DropToast key={d.kind} notice={d} />)}
@@ -53,10 +53,10 @@ export function Toasts() {
 function DropToast({ notice: d }: { notice: S.DropNotice }) {
   const error = d.kind === 'timeless';
   const list = d.files.map((f) => {
-    const file = S.nameFor(f.id, f.file);
+    const file = S.nameOf(f.id);
     return f.n === null ? file : t('drop.inFile', { n: fmtNum(f.n, S.locale.value, 0, 0), file });
   }).join(t('list.sep'));
-  const dismiss = () => { S.dropNotices.value = S.dropNotices.value.filter((x) => x.kind !== d.kind); };
+  const dismiss = () => S.dismissDrop(d.kind);
   return (
     <div class={`toast${error ? ' is-error' : ''}`} role={error ? 'alert' : 'status'} data-drop={d.kind}>
       <IconWarn size={16} />
@@ -69,19 +69,17 @@ function DropToast({ notice: d }: { notice: S.DropNotice }) {
 
 /** What pressing Combine ran into: a time zone to check, the same recording twice, logs that may not be one trip. */
 function ComboToast({ notice: n }: { notice: S.ComboNotice }) {
-  const dismiss = () => { S.comboNotice.value = null; };
-  const text = n.kind === 'zone' ? t(n.none ? 'combine.zoneNone' : 'combine.zone', { file: S.nameFor(n.id, n.file) })
-    : n.kind === 'duplicate' ? (n.pair ? t('combine.duplicateOf', { a: n.pair[0], b: n.pair[1] }) : t('combine.duplicate'))
+  const dismiss = S.dismissCombo;
+  const text = n.kind === 'zone' ? t(n.none ? 'combine.zoneNone' : 'combine.zone', { file: S.nameOf(n.id) })
+    : n.kind === 'duplicate' ? (n.pair ? t('combine.duplicateOf', { a: S.letterOf(n.pair[0]), b: S.letterOf(n.pair[1]) }) : t('combine.duplicate'))
     : n.kind === 'apart' ? t('combine.apart', { distance: metresText(APART_M) })
     : n.kind === 'full' ? t('combine.full')
     : n.kind === 'tooLong' ? t('combine.tooLong')
     : t('combine.empty');
-  // The track the time zone notice is about, while it is still in the list: the same letter and the same file.
-  const zoneTrack = n.kind === 'zone' && S.items.value.some((x) => x.id === n.id && x.track.file === n.file);
+  // The notice shows only while the tracks it is about are in the list: its button opens the one it names.
   const showZone = () => {
     if (n.kind !== 'zone') return;
     dismiss();
-    if (!S.items.peek().some((x) => x.id === n.id && x.track.file === n.file)) return;
     S.endSelect();
     S.openDetails(n.id);
   };
@@ -94,7 +92,7 @@ function ComboToast({ notice: n }: { notice: S.ComboNotice }) {
     <div class="toast" role="status" data-combo={n.kind}>
       <IconWarn size={16} />
       <span>{text}</span>
-      {zoneTrack && <button type="button" class="btn-amber" onClick={showZone}>{t('toast.showDetails')}</button>}
+      {n.kind === 'zone' && <button type="button" class="btn-amber" onClick={showZone}>{t('toast.showDetails')}</button>}
       {(n.kind === 'apart' || (n.kind === 'zone' && n.ids)) && <button type="button" class="btn-amber" onClick={combineAnyway}>{t('combine.anyway')}</button>}
       <button type="button" class="icon-btn" aria-label={t('common.dismiss')} title={t('common.dismiss')} onClick={dismiss}><IconClose size={14} /></button>
     </div>

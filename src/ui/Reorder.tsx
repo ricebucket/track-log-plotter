@@ -104,7 +104,7 @@ export function DragHandle({ item }: { item: TrackItem }) {
 
   return (
     <button
-      type="button" class="icon-btn grip" aria-label={t('reorder.grip', { id: item.id })} aria-describedby={REORDER_HELP} title={t('reorder.hint')}
+      type="button" class="icon-btn grip" aria-label={t('reorder.grip', { letter: item.letter })} aria-describedby={REORDER_HELP} title={t('reorder.hint')}
       onKeyDown={onKeyDown} onPointerDown={onPointerDown} onPointerMove={onPointerMove}
       onPointerUp={() => end(true)} onPointerCancel={() => end(false)} onLostPointerCapture={() => end(false)}
     >

@@ -7,13 +7,15 @@ import { rereadSpeeds, SPEED_UNITS, UNIT_FACTOR } from '../../src/parse/units';
 import { buildScale } from '../../src/color/scale';
 import { load } from '../helpers/fixtures';
 import { run, slowWalk } from '../helpers/vendor-speed';
+import { idOf } from '../helpers/letters';
 
 beforeEach(() => S.resetForTests());
 
-const item = (id: string) => S.items.value.find((x) => x.id === id)!;
-const unitNote = (id: string) => item(id).track.notes.find((n) => n.kind === 'speedUnit');
+/** The track that shows this letter. */
+const item = (letter: string) => S.items.value.find((x) => x.letter === letter)!;
+const unitNote = (letter: string) => item(letter).track.notes.find((n) => n.kind === 'speedUnit');
 /** Everything the list keeps about a track but the track itself: its name, color, halo, visibility… */
-const settings = (id: string) => Object.fromEntries(Object.entries(item(id)).filter(([k]) => k !== 'track'));
+const settings = (letter: string) => Object.fromEntries(Object.entries(item(letter)).filter(([k]) => k !== 'track'));
 
 describe("picking the unit of a file's speeds", () => {
   it('reads every speed again in the unit picked, and works out again what depends on them', () => {
@@ -25,7 +27,7 @@ describe("picking the unit of a file's speeds", () => {
     // The shared speed steps come from the speeds as read: up past 4.7 now, all below it once read again.
     expect(S.scales.value.speed.edges).toEqual(buildScale('speed', [before]).edges);
     expect(S.scales.value.speed.edges.at(-1)).toBeGreaterThan(4.7);
-    S.setSpeedUnit('A', 'kmh');
+    S.setSpeedUnit(idOf('A'), 'kmh');
     const after = item('A').track;
     expect(after.cols.speed[60]).toBeCloseTo(4.7 / 3.6, 6);
     expect(after.derived.kmh[60]).toBeCloseTo(4.7, 5);
@@ -45,33 +47,33 @@ describe("picking the unit of a file's speeds", () => {
 
   it('keeps the name, the color settings, the visibility and the selection', () => {
     S.addLoaded([load('central-park-loop.nmea'), slowWalk()]);
-    S.select('B');
-    S.renameTrack('B', 'Morning walk');
-    S.setMeasure('B', 'color', 'none');
-    S.setMeasure('B', 'halo', 'speed');
-    S.openDetails('B');
+    S.select(idOf('B'));
+    S.renameTrack(idOf('B'), 'Morning walk');
+    S.setMeasure(idOf('B'), 'color', 'none');
+    S.setMeasure(idOf('B'), 'halo', 'speed');
+    S.openDetails(idOf('B'));
     const kept = settings('B');
     const other = item('A');
-    S.setSpeedUnit('B', 'kmh');
+    S.setSpeedUnit(idOf('B'), 'kmh');
     expect(item('B').track.derived.stats.maxKmh).toBeCloseTo(4.7, 5);
     expect(settings('B')).toEqual(kept);
     expect(kept).toMatchObject({ customName: 'Morning walk', color: 'none', halo: 'speed', vis: true });
-    expect(S.selected.value!.id).toBe('B');
-    expect(S.page.value).toEqual({ kind: 'details', id: 'B' });
+    expect(S.selected.value!.letter).toBe('B');
+    expect(S.page.value).toEqual({ kind: 'details', id: idOf('B') });
     expect(item('A')).toBe(other);
-    expect(S.items.value.map((x) => x.id)).toEqual(['A', 'B']);
+    expect(S.items.value.map((x) => x.letter)).toEqual(['A', 'B']);
   });
 
   it('goes from one unit to another and back', () => {
     S.addLoaded([run()]);
     expect(item('A').track.derived.kmh[60]).toBeCloseTo(10.8, 4);
-    S.setSpeedUnit('A', 'ms');
+    S.setSpeedUnit(idOf('A'), 'ms');
     expect(item('A').track.derived.kmh[60]).toBeCloseTo(38.88, 4);
-    S.setSpeedUnit('A', 'knots');
+    S.setSpeedUnit(idOf('A'), 'knots');
     expect(item('A').track.derived.kmh[60]).toBeCloseTo((10.8 / UNIT_FACTOR.knots) * 3.6, 4);
-    S.setSpeedUnit('A', 'mph');
+    S.setSpeedUnit(idOf('A'), 'mph');
     expect(item('A').track.derived.kmh[60]).toBeCloseTo(10.8 * 1.609344, 4);
-    S.setSpeedUnit('A', 'kmh');
+    S.setSpeedUnit(idOf('A'), 'kmh');
     expect(item('A').track.derived.kmh[60]).toBeCloseTo(10.8, 4);
     expect(unitNote('A')).toEqual({ kind: 'speedUnit', unit: 'kmh', inferred: true, chosen: true });
   });
@@ -79,14 +81,14 @@ describe("picking the unit of a file's speeds", () => {
   it('takes the unit in use, picked, as no longer a guess, without reading the speeds again', () => {
     S.addLoaded([slowWalk()]);
     const before = item('A').track;
-    S.setSpeedUnit('A', 'ms');
+    S.setSpeedUnit(idOf('A'), 'ms');
     const after = item('A').track;
     expect(unitNote('A')).toEqual({ kind: 'speedUnit', unit: 'ms', inferred: true, chosen: true });
     expect(after.derived).toBe(before.derived);
     expect(after.cols).toBe(before.cols);
     // Picked again: nothing to change.
     const list = S.items.value;
-    S.setSpeedUnit('A', 'ms');
+    S.setSpeedUnit(idOf('A'), 'ms');
     expect(S.items.value).toBe(list);
   });
 

@@ -81,6 +81,17 @@ GitHub runs the same checks on every push to `main`. The Pages deploy, though, r
 
 7. **Watch GitHub:** open the Actions tab. **CI** and **Deploy to GitHub Pages** both run on every push to `main`. If either fails, fix it on `main` straight away.
 
+## Design rules
+
+Three rules keep a change in one place from breaking another. Follow them in new code.
+
+- **Keep state, not events.** Whatever another part of the app has to act on is kept as state it catches up with when it's ready, never sent as a one-off event it might miss:
+  - A fit of the map is owed (`fitOwed` in `src/state/store.ts`) until the map makes it, however late the map loads.
+  - The notices about tracks are worked out from the tracks in the list (`loadNotice`, `dropNotices`, `comboNotice`), so a track removed takes its part of each notice with it.
+  - One rule decides what a load may add (`wanted`): files of the user's own always, the sample logs only while the user hasn't opened any since asking for them.
+- **Never give a track's id to another track.** Each track has an id that no other track gets (`id` in `TrackItem`, `src/state/logic.ts`) and a letter that it shows (`letter`). Whatever refers to a track holds its id, so a reference left behind finds nothing rather than another track. A letter is only ever shown: a track added after another has gone may show the same letter.
+- **Keep meaning apart from presentation.** Work a value out in full once, and let each place pick how much of it to show. Never hand on a text trimmed for one place to another: the timeline's short header shows the clock time alone, and its slider still says the date (`fmtMoment` in `src/time/zones.ts`).
+
 ## Tests
 
 - **Unit tests:** `tests/unit/`.

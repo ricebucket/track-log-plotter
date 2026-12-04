@@ -6,11 +6,13 @@ import { act, fireEvent, render, screen } from '@testing-library/preact';
 import { App } from '../../src/ui/App';
 import * as S from '../../src/state/store';
 import { load } from '../helpers/fixtures';
+import { idOf } from '../helpers/letters';
 
 const NoMap = () => <div data-testid="map" />;
-const order = () => S.items.value.map((x) => x.id);
-const grip = (id: string) => screen.getByRole('button', { name: `Move track ${id}` });
-const rowItem = (id: string) => document.querySelector(`.track-row[data-track="${id}"]`)!.closest('li') as HTMLElement;
+/** The list's order, by letter. */
+const order = () => S.items.value.map((x) => x.letter);
+const grip = (letter: string) => screen.getByRole('button', { name: `Move track ${letter}` });
+const rowItem = (letter: string) => document.querySelector(`.track-row[data-letter="${letter}"]`)!.closest('li') as HTMLElement;
 const note = () => document.querySelector('.panel [role="status"][aria-live="polite"].sr-only')?.textContent;
 
 /** Three tracks, in select mode. */
@@ -26,26 +28,26 @@ afterEach(() => vi.restoreAllMocks());
 describe('moving a track in the list', () => {
   it('moves it to a place, within the list, and says where it went', () => {
     S.addLoaded([load('central-park-loop.nmea'), load('roosevelt-island-run.gpx'), load('lower-manhattan-walk.gpx')]);
-    S.moveTrack('C', 0);
+    S.moveTrack(idOf('C'), 0);
     expect(order()).toEqual(['C', 'A', 'B']);
     expect(S.reorderNote.value).toBe('Track C moved to place 1 of 3.');
-    S.moveTrack('C', 9);
+    S.moveTrack(idOf('C'), 9);
     expect(order()).toEqual(['A', 'B', 'C']);
     // To its own place, or for a track that isn't there: nothing.
     const before = S.items.value;
-    S.moveTrack('C', 2);
+    S.moveTrack(idOf('C'), 2);
     S.moveTrack('Z', 0);
     expect(S.items.value).toBe(before);
   });
 
   it('has the map draw the list from the bottom row up, so the top row is on top', () => {
     S.addLoaded([load('central-park-loop.nmea'), load('roosevelt-island-run.gpx'), load('lower-manhattan-walk.gpx')]);
-    expect(S.drawOrder.value.map((x) => x.id)).toEqual(['C', 'B', 'A']);
-    S.moveTrack('C', 0);
-    expect(S.drawOrder.value.map((x) => x.id)).toEqual(['B', 'A', 'C']);
+    expect(S.drawOrder.value.map((x) => x.letter)).toEqual(['C', 'B', 'A']);
+    S.moveTrack(idOf('C'), 0);
+    expect(S.drawOrder.value.map((x) => x.letter)).toEqual(['B', 'A', 'C']);
     // Hidden tracks aren't drawn.
-    S.toggleVisible('A');
-    expect(S.drawOrder.value.map((x) => x.id)).toEqual(['B', 'C']);
+    S.toggleVisible(idOf('A'));
+    expect(S.drawOrder.value.map((x) => x.letter)).toEqual(['B', 'C']);
   });
 });
 

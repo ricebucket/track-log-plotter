@@ -9,7 +9,17 @@ export const SHOW_LIMIT = 3;
 export const LETTERS = 'ABCDEFGHIJ';
 
 export interface TrackItem {
+  /**
+   * What the app knows the track by, given to no other track, even once this one has left the list: whatever refers to a
+   * track (the selection, a notice, a picked point, a combined track's sources) holds this, and finds nothing once the
+   * track has gone.
+   */
   id: string;
+  /**
+   * The letter the track shows, on its badge and in its labels: the first one free as it was added, so a track added
+   * after this one has gone may show it too. Only ever shown, never used to find a track.
+   */
+  letter: string;
   track: LoadedTrack;
   vis: boolean;
   color: ColorKey;
@@ -18,7 +28,7 @@ export interface TrackItem {
   fam: number;
   /** A combined track only: whether each of its logs is drawn (thin lines, dots at the cursor, a timeline lane). */
   logs?: boolean[];
-  /** A combined track only: the letters its sources had in the list when it was made, in its sources' order. */
+  /** A combined track only: its sources' ids, in its sources' order. */
   sources?: string[];
   /** A name the user gave the track; its file's own name stays in track.file. */
   customName?: string;
@@ -74,6 +84,17 @@ export function defaultsFor(track: LoadedTrack): { color: ColorKey; halo: HaloKe
   return { color: 'speed', halo: m.has('hdop') ? 'hdop' : m.has('hacc') ? 'hacc' : m.has('sats') ? 'sats' : m.has('accel') ? 'accel' : 'off' };
 }
 
+let nextTrackId = 1;
+/** A new track's id: never given before in this visit. */
+function newTrackId(): string {
+  return `t${nextTrackId++}`;
+}
+
+/** The first letter no track in the list shows. */
+function freeLetter(items: readonly TrackItem[]): string {
+  return [...LETTERS].find((l) => !items.some((t) => t.letter === l))!;
+}
+
 /** The first color range no other shown track uses, preferring the track's own. */
 function freeFamily(items: TrackItem[], self: TrackItem): number {
   const used = new Set(items.filter((t) => t.vis && t.id !== self.id).map((t) => t.fam));
@@ -91,12 +112,11 @@ export function addTracks(items: TrackItem[], loaded: LoadedTrack[]): AddResult 
   let skipped = 0;
   for (const track of loaded) {
     if (out.length >= LOAD_LIMIT) { skipped++; continue; }
-    const id = [...LETTERS].find((l) => !out.some((t) => t.id === l))!;
     const vis = out.filter((t) => t.vis).length < SHOW_LIMIT;
-    const item: TrackItem = { id, track, vis, ...defaultsFor(track), fam: 0 };
-    item.fam = vis ? freeFamily(out, item) : LETTERS.indexOf(id) % 3;
+    const item: TrackItem = { id: newTrackId(), letter: freeLetter(out), track, vis, ...defaultsFor(track), fam: 0 };
+    item.fam = vis ? freeFamily(out, item) : LETTERS.indexOf(item.letter) % 3;
     out.push(item);
-    added.push(id);
+    added.push(item.id);
   }
   return { items: out, added, skipped };
 }
@@ -131,15 +151,14 @@ export type CombinedResult = { items: TrackItem[]; id: string } | { items: Track
  */
 export function addCombined(items: TrackItem[], track: LoadedTrack, sourceIds: readonly string[]): CombinedResult {
   if (items.length >= LOAD_LIMIT) return { items, id: null };
-  const id = [...LETTERS].find((l) => !items.some((t) => t.id === l))!;
   let out = items.map((x) => (sourceIds.includes(x.id) ? { ...x, vis: false } : x));
   const vis = out.filter((t) => t.vis).length < SHOW_LIMIT;
   const n = 'combo' in track ? (track as { combo: { sources: unknown[] } }).combo.sources.length : 0;
-  const item: TrackItem = { id, track, vis, ...defaultsFor(track), fam: 0, logs: Array.from({ length: n }, () => true), sources: [...sourceIds] };
-  item.fam = vis ? freeFamily(out, item) : LETTERS.indexOf(id) % 3;
+  const item: TrackItem = { id: newTrackId(), letter: freeLetter(out), track, vis, ...defaultsFor(track), fam: 0, logs: Array.from({ length: n }, () => true), sources: [...sourceIds] };
+  item.fam = vis ? freeFamily(out, item) : LETTERS.indexOf(item.letter) % 3;
   const at = Math.max(-1, ...sourceIds.map((s) => out.findIndex((x) => x.id === s))) + 1;
   out = [...out.slice(0, at), item, ...out.slice(at)];
-  return { items: out, id };
+  return { items: out, id: item.id };
 }
 
 /** Swaps a combined track's own copy of itself for a new version (new trust shares), keeping its settings. */

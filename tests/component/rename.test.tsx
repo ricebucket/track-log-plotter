@@ -10,11 +10,12 @@ import * as S from '../../src/state/store';
 import { parseText } from '../../src/parse/index';
 import type { LoadedTrack } from '../../src/model/types';
 import { load } from '../helpers/fixtures';
+import { idOf, lettersOf } from '../helpers/letters';
 
 const NoMap = () => <div data-testid="map" />;
-const row = (id: string) => document.querySelector(`.track-row[data-track="${id}"]`) as HTMLElement;
-const main = (id: string) => row(id).querySelector('.track-main') as HTMLElement;
-const nameOf = (id: string) => row(id).querySelector('.track-name') as HTMLElement;
+const row = (letter: string) => document.querySelector(`.track-row[data-letter="${letter}"]`) as HTMLElement;
+const main = (letter: string) => row(letter).querySelector('.track-main') as HTMLElement;
+const nameOf = (letter: string) => row(letter).querySelector('.track-name') as HTMLElement;
 const box = () => screen.queryByRole('textbox', { name: /^Name of track / }) as HTMLInputElement | null;
 const type = (text: string) => fireEvent.input(box()!, { target: { value: text } });
 
@@ -83,7 +84,7 @@ describe('renaming a track in the list', () => {
     expect(nameOf('A').textContent).toBe('Reservoir loop');
     fireEvent.click(nameOf('A'));
     type('Reservoir loop, again');
-    act(() => S.select('B'));
+    act(() => S.select(idOf('B')));
     expect(box()).toBeNull();
     expect(nameOf('A').textContent).toBe('Reservoir loop, again');
   });
@@ -125,7 +126,7 @@ describe('renaming a track in the list', () => {
 
   it("takes a blank name as the file's name again", () => {
     setup();
-    S.renameTrack('A', 'Reservoir loop');
+    S.renameTrack(idOf('A'), 'Reservoir loop');
     fireEvent.click(nameOf('A'));
     expect(box()!.value).toBe('Reservoir loop');
     type('   ');
@@ -149,9 +150,9 @@ describe('renaming a track in the list', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Select' }));
     fireEvent.click(nameOf('A'));
     expect(box()).toBeNull();
-    expect(S.ticked.value).toEqual(['A']);
+    expect(lettersOf(S.ticked.value)).toEqual(['A']);
     // Its tick box is named by its new name.
-    act(() => S.renameTrack('B', 'Reservoir loop'));
+    act(() => S.renameTrack(idOf('B'), 'Reservoir loop'));
     expect(screen.getByRole('checkbox', { name: 'Select track B: Reservoir loop' })).toBeTruthy();
   });
 });
@@ -159,13 +160,13 @@ describe('renaming a track in the list', () => {
 describe('where a renamed track shows its names', () => {
   it("gives its name hover text, cut off or not: the name, the file's name once renamed, and the properties page's line", () => {
     setup();
-    act(() => S.openDetails('B'));
+    act(() => S.openDetails(idOf('B')));
     const tagline = document.querySelector('.details-name .track-sub')!.textContent!;
     expect(tagline).toMatch(/^GPX · /);
     act(() => { S.page.value = { kind: 'tracks' }; });
     // happy-dom lays nothing out, so nothing here is cut off: the hover text is there all the same.
     expect(nameOf('B').getAttribute('data-tip')).toBe(`central-park-loop-vendor.gpx\n${tagline}`);
-    act(() => S.renameTrack('B', 'Reservoir loop'));
+    act(() => S.renameTrack(idOf('B'), 'Reservoir loop'));
     expect(nameOf('B').getAttribute('data-tip')).toBe(`Reservoir loop\nFile name: central-park-loop-vendor.gpx\n${tagline}`);
     // Assistive tech hears the file's name with the row.
     expect(screen.getByRole('button', { name: /Reservoir loop.*File name: central-park-loop-vendor\.gpx/ })).toBe(main('B'));
@@ -173,9 +174,9 @@ describe('where a renamed track shows its names', () => {
 
   it("shows the new name and the file's name on its properties page", () => {
     setup();
-    act(() => S.openDetails('B'));
+    act(() => S.openDetails(idOf('B')));
     expect(document.querySelector('.details-orig')).toBeNull();
-    act(() => S.renameTrack('B', 'Reservoir loop'));
+    act(() => S.renameTrack(idOf('B'), 'Reservoir loop'));
     expect(document.querySelector('.details-name .track-name')!.textContent).toBe('Reservoir loop');
     expect(document.querySelector('.details-orig')!.textContent).toBe('File name: central-park-loop-vendor.gpx');
   });
@@ -183,16 +184,16 @@ describe('where a renamed track shows its names', () => {
   it("names a combined track's sources by their new names, and a renamed combined track by its first name too", () => {
     S.addLoaded([walk('phone.gpx'), walk('watch.gpx', 3, 280)]);
     render(<App Map={NoMap} />);
-    act(() => S.renameTrack('A', 'Phone'));
-    act(() => { S.startSelect(); S.toggleTick('A'); S.toggleTick('B'); S.combineTicked(); });
+    act(() => S.renameTrack(idOf('A'), 'Phone'));
+    act(() => { S.startSelect(); S.toggleTick(idOf('A')); S.toggleTick(idOf('B')); S.combineTicked(); });
     const files = () => Array.from(document.querySelectorAll('.combo-file'), (el) => el.textContent);
     expect(nameOf('C').textContent).toBe('A+B Combined Track');
     expect(files()).toEqual(['Phone', 'watch.gpx']);
     // Renamed after combining: the card follows.
-    act(() => S.renameTrack('B', 'Watch'));
+    act(() => S.renameTrack(idOf('B'), 'Watch'));
     expect(files()).toEqual(['Phone', 'Watch']);
-    act(() => S.renameTrack('C', 'Morning walk'));
-    act(() => S.openDetails('C'));
+    act(() => S.renameTrack(idOf('C'), 'Morning walk'));
+    act(() => S.openDetails(idOf('C')));
     expect(files()).toEqual(['Phone', 'Watch']);
     expect(document.querySelector('.details-name .track-name')!.textContent).toBe('Morning walk');
     expect(document.querySelector('.details-orig')!.textContent).toBe('Original name: A+B Combined Track');
@@ -201,8 +202,8 @@ describe('where a renamed track shows its names', () => {
   it('never gives a new combined track a name another track already goes by', () => {
     S.addLoaded([walk('phone.gpx'), walk('watch.gpx', 3, 280)]);
     render(<App Map={NoMap} />);
-    act(() => S.renameTrack('B', 'A+B Combined Track'));
-    act(() => { S.startSelect(); S.toggleTick('A'); S.toggleTick('B'); S.combineTicked(); });
+    act(() => S.renameTrack(idOf('B'), 'A+B Combined Track'));
+    act(() => { S.startSelect(); S.toggleTick(idOf('A')); S.toggleTick(idOf('B')); S.combineTicked(); });
     expect(nameOf('C').textContent).toBe('A+B Combined Track 2');
   });
   // A notice still showing names a renamed track by its new name: raw-data.test.tsx.

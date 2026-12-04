@@ -6,7 +6,7 @@ import * as S from '../state/store';
 import { t } from '../state/store';
 import { tipXY } from '../map/bridge';
 import { fixAt, fixOf, hasFixNear } from '../state/inspect';
-import { differentDays, fmtClock, fmtDateClock } from '../time/zones';
+import { differentDays, fmtMoment } from '../time/zones';
 import { fmtNum } from '../format';
 import { measureTitle, metresText, valueText, unitOf } from './labels';
 import { isCombined, Use, type ComboTrack } from '../combine/combine';
@@ -133,7 +133,7 @@ export function Tooltip() {
     <div class="tooltip" ref={card} data-x={Math.round(xy.x)} data-y={Math.round(xy.y)} style={{ left: `${left}px`, top: `${Math.max(12, xy.y - 40)}px`, width: `${W}px` }} role="status" aria-live="off">
       <div class="tip-head">
         <Badge item={sel} size="small" />
-        {!pick && <span class="mono tip-time">{(differentDays(sel.track.derived.stats.start, sel.track.derived.stats.end, S.zone.value) ? fmtDateClock : fmtClock)(f.t, S.zone.value, loc)}</span>}
+        {!pick && <span class="mono tip-time">{fmtMoment(f.t, S.zone.value, loc, differentDays(sel.track.derived.stats.start, sel.track.derived.stats.end, S.zone.value)).full}</span>}
         <button type="button" class="icon-btn tip-close" aria-label={t('common.close')} title={t('common.close')} onClick={() => S.clearCursor()}><IconClose size={14} /></button>
       </div>
       <dl class="tip-rows">

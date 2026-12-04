@@ -20,6 +20,7 @@ import { nearestIndex } from '../../src/state/logic';
 import { fmtClock } from '../../src/time/zones';
 import type { LoadedTrack } from '../../src/model/types';
 import { load, ROOT } from '../helpers/fixtures';
+import { idOf } from '../helpers/letters';
 
 const NoMap = () => <div data-testid="map" />;
 /** Runs the animation frames asked for: happy-dom runs them on setImmediate, so one tick does. */
@@ -39,7 +40,7 @@ function sizeLanes(rows: [string, number, number][] = []) {
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     const box = (o: Partial<DOMRect>) => ({ ...LANES, ...o, toJSON: () => o }) as DOMRect;
     if (this.classList.contains('tl-lanes')) return box({});
-    const row = this.classList.contains('lane') ? rows.find(([id]) => id === (this as HTMLElement).dataset.track) : undefined;
+    const row = this.classList.contains('lane') ? rows.find(([letter]) => letter === (this as HTMLElement).dataset.letter) : undefined;
     return row ? box({ top: row[1], bottom: row[2], height: row[2] - row[1], y: row[1] }) : real.call(this);
   });
 }
@@ -135,11 +136,11 @@ describe('timeline slider and readout', () => {
     const jan = timeShifted(load('central-park-loop.nmea'), -150 * 86_400_000, 'park-in-january.nmea');
     S.addLoaded([june, jan]);
     S.zone.value = 'America/New_York';
-    S.select('A');
+    S.select(idOf('A'));
     render(<App Map={NoMap} />);
-    const off = S.offsets.value.B;
+    const off = S.offsets.value[idOf('B')];
     expect(off).toBeGreaterThan(100 * 86_400_000);
-    act(() => { S.laneTrack.value = 'B'; S.cursorT.value = jan.cols.t[200] + off; });
+    act(() => { S.laneTrack.value = idOf('B'); S.cursorT.value = jan.cols.t[200] + off; });
     expect(document.querySelector('.tl-head .badge')!.textContent).toBe('B');
     // The January fix's time, in winter time; the timeline's own time is in June.
     expect(document.querySelector('.tl-time')!.textContent).toMatch(/^8:08:20\sAM$/);
@@ -212,10 +213,10 @@ describe('timeline lanes', () => {
     for (const [pointerType, f] of [['mouse', 0.5], ['touch', 0.25]] as const) {
       S.resetForTests();
       S.addLoaded([june, jan]);
-      S.select('A');
+      S.select(idOf('A'));
       const { unmount } = render(<App Map={NoMap} />);
       sizeLanes([['A', 0, 66], ['B', 72, 102]]);
-      const off = S.offsets.value.B;
+      const off = S.offsets.value[idOf('B')];
       expect(off).toBeGreaterThan(100 * 86_400_000);
       const slider = screen.getByRole('slider');
       const [t0, t1] = [Number(slider.getAttribute('min')), Number(slider.getAttribute('max'))];
@@ -228,10 +229,10 @@ describe('timeline lanes', () => {
       fireEvent.pointerDown(lanes, at);
       if (pointerType === 'mouse') fireEvent.pointerUp(lanes, { ...at, buttons: 0 });
       await frame();
-      expect(S.selected.value!.id, pointerType).toBe('B');
-      expect(S.offsets.value.B).toBe(0);
+      expect(S.selected.value!.letter, pointerType).toBe('B');
+      expect(S.offsets.value[idOf('B')]).toBe(0);
       // On the fix pressed, in the ride's own clock: not its end (the run's later time of day, taken in the ride's clock).
-      expect(S.trackTime('B', S.cursorT.value!), pointerType).toBe(fix);
+      expect(S.trackTime(idOf('B'), S.cursorT.value!), pointerType).toBe(fix);
       // And the cursor line stays where the press was.
       expect(cursorFrac()).toBeCloseTo(f, 2);
       unmount();
@@ -250,7 +251,7 @@ describe('timeline lanes', () => {
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600);
     S.addLoaded([load('central-park-loop.nmea')]);
     render(<App Map={NoMap} />);
-    const canvas = document.querySelector('.lane[data-track="A"] canvas') as HTMLCanvasElement;
+    const canvas = document.querySelector('.lane[data-letter="A"] canvas') as HTMLCanvasElement;
     expect(canvas.width).toBe(600);
     Object.defineProperty(window, 'devicePixelRatio', { value: 2, configurable: true });
     act(() => { for (const fn of changed.splice(0)) fn(); });
@@ -342,7 +343,7 @@ describe('the timeline with every track hidden', () => {
     render(<App Map={NoMap} />);
     expect(document.querySelectorAll('.tl-ticks span').length).toBeGreaterThan(0);
     expect(document.querySelector('.tl-head .badge')!.textContent).toBe('A');
-    act(() => S.toggleVisible('A'));
+    act(() => S.toggleVisible(idOf('A')));
     expect(screen.getByText('No track shown')).toBeTruthy();
     expect(document.querySelector('.tl-time')).toBeNull();
     expect(document.querySelectorAll('.tl-ticks span')).toHaveLength(0);
@@ -361,12 +362,12 @@ describe('the timeline with every track hidden', () => {
     raf.run();
     const at = S.cursorT.value!;
     expect(at).toBeGreaterThan(c.t[100]);
-    act(() => S.toggleVisible('A'));
+    act(() => S.toggleVisible(idOf('A')));
     const play = document.querySelector('.tl-head .round-btn') as HTMLButtonElement;
     expect([play.disabled, play.getAttribute('aria-label')]).toEqual([true, 'Play']);
     for (let k = 0; k < 5; k++) raf.run();
     expect(S.cursorT.value).toBe(at);
-    act(() => S.toggleVisible('A'));
+    act(() => S.toggleVisible(idOf('A')));
     expect((screen.getByRole('button', { name: 'Play' }) as HTMLButtonElement).disabled).toBe(false);
     expect(S.cursorT.value).toBe(at);
   });
@@ -379,7 +380,7 @@ describe('the timeline with every track hidden', () => {
     const tr = S.items.value[0].track;
     const at = tr.cols.t[300];
     act(() => { S.cursorT.value = at; });
-    act(() => S.toggleVisible('A'));
+    act(() => S.toggleVisible(idOf('A')));
     const lanes = document.querySelector('.tl-lanes')!;
     // Hovering, clicking, dragging across, a touch and the scroll wheel.
     fireEvent.pointerMove(lanes, { pointerType: 'mouse', clientX: xAt(0.5), clientY: 20 });
@@ -395,7 +396,7 @@ describe('the timeline with every track hidden', () => {
     expect(S.cursorT.value).toBe(at);
     expect(S.timelineView.value).toBeNull();
     expect(document.querySelector('.tl-band')).toBeNull();
-    act(() => S.toggleVisible('A'));
+    act(() => S.toggleVisible(idOf('A')));
     await frame();
     // Its time in the header (not midnight in 1970), and its line on the lanes.
     expect(document.querySelector('.tl-time')!.textContent).toBe(fmtClock(at, 'America/New_York', 'en-US'));

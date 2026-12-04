@@ -1,7 +1,7 @@
 // Logs that run past midnight or over more than one day.
 import { describe, expect, it } from 'vitest';
 import { load } from '../helpers/fixtures';
-import { differentDays, fmtDateClock, isMidnight, offsetMinutes } from '../../src/time/zones';
+import { differentDays, fmtDateClock, fmtMoment, isMidnight, offsetMinutes } from '../../src/time/zones';
 import { ticks } from '../../src/ui/timelineMath';
 
 const NY = 'America/New_York';
@@ -34,6 +34,15 @@ describe('a log over two days', () => {
     expect(differentDays(st.start, st.end, 'utc')).toBe(true);
     expect(plain(fmtDateClock(st.start, NY, 'en-US'))).toBe('Jul 11, 7:30:00 PM');
     expect(fmtDateClock(st.end, NY, 'zh-CN')).toMatch(/^7月12日 08:\d{2}:\d{2}$/);
+  });
+
+  it('gives a moment in full, its date too, and its clock time alone for a place short of room', () => {
+    // The narrow header shows the clock; the slider says it all. One text trimmed for both took the slider's date.
+    const m = fmtMoment(st.start, NY, 'en-US', true);
+    expect(plain(m.full)).toBe('Jul 11, 7:30:00 PM');
+    expect(plain(m.clock)).toBe('7:30:00 PM');
+    // Within one day the clock time is the moment in full.
+    expect(fmtMoment(st.start, NY, 'en-US', false)).toEqual({ full: m.clock, clock: m.clock });
   });
 
   it('puts a date tick at midnight on the timeline', () => {

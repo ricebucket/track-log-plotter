@@ -10,6 +10,7 @@ import { tipXY } from '../../src/map/bridge';
 import { parseText } from '../../src/parse/index';
 import type { LoadedTrack } from '../../src/model/types';
 import { load } from '../helpers/fixtures';
+import { idOf } from '../helpers/letters';
 
 const NoMap = () => <div data-testid="map" />;
 
@@ -54,7 +55,7 @@ describe('distances in the text', () => {
     S.addLoaded([walk('east.gpx'), walk('west.gpx', 250, 299)]);
     S.units.value = 'imperial';
     render(<App Map={NoMap} />);
-    act(() => { S.startSelect(); S.toggleTick('A'); S.toggleTick('B'); S.combineTicked(); });
+    act(() => { S.startSelect(); S.toggleTick(idOf('A')); S.toggleTick(idOf('B')); S.combineTicked(); });
     const toast = () => document.querySelector('.toast[data-combo="apart"]')!.textContent!;
     expect(toast()).toContain('328 ft');
     act(() => { S.units.value = 'metric'; });
@@ -67,7 +68,7 @@ describe("a label and its text, joined with the language's colon", () => {
     S.addLoaded([load('central-park-loop.nmea'), load('roosevelt-island-run.gpx')]);
     S.lang.value = 'zh';
     render(<App Map={NoMap} />);
-    const row = document.querySelector('.track-row[data-track="A"]')!;
+    const row = document.querySelector('.track-row[data-letter="A"]')!;
     expect(row.querySelector('.track-sub')!.getAttribute('title')).toMatch(/^距离：把相邻定位点/);
     expect(row.querySelector('.stats .computed-btn')!.getAttribute('aria-label')).toMatch(/^由应用计算：把相邻定位点/);
     fireEvent.click(screen.getByRole('button', { name: '选择' }));
@@ -150,8 +151,8 @@ describe("a combined track's properties", () => {
   it("name its fields as the track's own, not a file's, in each language", () => {
     S.addLoaded([load('stanford-drive-car.nmea'), load('stanford-drive-phone.gpx')]);
     render(<App Map={NoMap} />);
-    act(() => { S.startSelect(); S.toggleTick('A'); S.toggleTick('B'); S.combineTicked(); });
-    act(() => S.openDetails('C'));
+    act(() => { S.startSelect(); S.toggleTick(idOf('A')); S.toggleTick(idOf('B')); S.combineTicked(); });
+    act(() => S.openDetails(idOf('C')));
     const said = () => new Set([...document.querySelectorAll('#d-fields + .chips .sr-only')].map((s) => s.textContent));
     expect(screen.getByRole('heading', { name: 'Fields in this track' })).toBeTruthy();
     expect(said()).toEqual(new Set(['in this track', 'not in this track']));
@@ -159,7 +160,7 @@ describe("a combined track's properties", () => {
     expect(screen.getByRole('heading', { name: '此轨迹中的字段' })).toBeTruthy();
     expect(said()).toEqual(new Set(['此轨迹中有', '此轨迹中没有']));
     // A track read from a file still names the file.
-    act(() => { S.lang.value = 'en'; S.openDetails('A'); });
+    act(() => { S.lang.value = 'en'; S.openDetails(idOf('A')); });
     expect(screen.getByRole('heading', { name: 'Fields in this file' })).toBeTruthy();
     expect(said()).toEqual(new Set(['in this file', 'not in this file']));
   });

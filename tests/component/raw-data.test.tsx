@@ -10,6 +10,7 @@ import { tipXY } from '../../src/map/bridge';
 import { parseText } from '../../src/parse/index';
 import { nmeaChecksum } from '../../src/parse/nmea';
 import type { LoadedTrack } from '../../src/model/types';
+import { idOf } from '../helpers/letters';
 
 const NoMap = () => <div data-testid="map" />;
 const T0 = Date.UTC(2026, 5, 14, 13, 5, 0);
@@ -35,7 +36,7 @@ const summary = (label: string) => {
   return dt ? dt.nextElementSibling!.textContent : null;
 };
 const drop = (kind: string) => document.querySelector(`.toast[data-drop="${kind}"]`) as HTMLElement | null;
-const strip = (id: string) => document.querySelectorAll(`.track-row[data-track="${id}"] .ramp > span`).length;
+const strip = (letter: string) => document.querySelectorAll(`.track-row[data-letter="${letter}"] .ramp > span`).length;
 
 beforeEach(() => {
   S.resetForTests();
@@ -57,7 +58,7 @@ describe('a log without times', () => {
     const r = opened(gpx([0, 1, 2, 3].map((k) => pt(k, null, values(k))).join(''), '<wpt lat="40.7801" lon="-73.9650"><name>Bench</name></wpt>'), 'route.gpx');
     S.addLoaded([walk(), r]);
     render(<App Map={NoMap} />);
-    act(() => { S.select('B'); S.pickPoint('B', 1); tipXY.value = { x: 400, y: 300 }; });
+    act(() => { S.select(idOf('B')); S.pickPoint(idOf('B'), 1); tipXY.value = { x: 400, y: 300 }; });
     const card = document.querySelector('.tooltip') as HTMLElement;
     const row = (label: string) => [...card.querySelectorAll('.tip-rows > div')].find((x) => x.querySelector('dt')!.textContent!.startsWith(label))?.querySelector('dd')!.textContent ?? null;
     expect(card.querySelector('.tip-time')).toBeNull();
@@ -77,14 +78,14 @@ describe('a log without times', () => {
     S.addLoaded([walk(), route()]);
     render(<App Map={NoMap} />);
     expect(screen.getByRole('region', { name: 'Timeline' })).toBeTruthy();
-    expect(document.querySelector('.lane[data-track="A"]')).not.toBeNull();
-    expect(document.querySelector('.lane[data-track="B"]')).toBeNull();
+    expect(document.querySelector('.lane[data-letter="A"]')).not.toBeNull();
+    expect(document.querySelector('.lane[data-letter="B"]')).toBeNull();
   });
 
   it('shows no date, times or speeds in its properties, and its presses without a moment to go to', () => {
     S.addLoaded([route()]);
     render(<App Map={NoMap} />);
-    act(() => S.openDetails('A'));
+    act(() => S.openDetails(idOf('A')));
     expect(summary('Date')).toBe('No times');
     expect(summary('Fixes')).toBe('4');
     expect(summary('Distance')).toMatch(/ km$/);
@@ -98,7 +99,7 @@ describe('a log without times', () => {
     const wpts = `<wpt lat="40.7801" lon="-73.9650"><time>${iso(2)}</time><name>Gate</name></wpt><wpt lat="40.7802" lon="-73.9650"><name>Bench</name></wpt>`;
     S.addLoaded([opened(gpx([0, 1, 2, 3, 4, 5].map((k) => pt(k, k)).join(''), wpts), 'walk.gpx')]);
     render(<App Map={NoMap} />);
-    act(() => S.openDetails('A'));
+    act(() => S.openDetails(idOf('A')));
     const presses = screen.getByRole('region', { name: 'Button presses' });
     const go = within(presses).getByRole('button');
     expect(go.textContent).toMatch(/^#1.*Gate$/);
@@ -116,7 +117,7 @@ describe('the messages for points left out', () => {
     expect(d.getAttribute('role')).toBe('status');
     expect(d.textContent).toBe('Points with no fix were left out: 2 in a.gpx.Show properties');
     fireEvent.click(within(d).getByRole('button', { name: 'Show properties' }));
-    expect(S.page.value).toEqual({ kind: 'details', id: 'A' });
+    expect(S.page.value).toEqual({ kind: 'details', id: idOf('A') });
     fireEvent.click(within(drop('void')!).getByRole('button', { name: 'Dismiss' }));
     expect(drop('void')).toBeNull();
   });
@@ -141,7 +142,7 @@ describe('the messages for points left out', () => {
   it('use a renamed track\'s name', () => {
     S.addLoaded([opened(gpx(pt(0, 0) + voidPt(1) + pt(2, 2)), 'a.gpx')]);
     render(<App Map={NoMap} />);
-    act(() => S.renameTrack('A', 'Morning walk'));
+    act(() => S.renameTrack(idOf('A'), 'Morning walk'));
     expect(drop('void')!.textContent).toContain('1 in Morning walk.');
   });
 });
@@ -159,11 +160,11 @@ describe("fix quality's colors", () => {
   it('show a third color in the row only when a shown log has positions not measured', () => {
     S.addLoaded([nmea('a.nmea', 1, 2, 1, 2)]);
     render(<App Map={NoMap} />);
-    act(() => S.setMeasure('A', 'color', 'fix'));
+    act(() => S.setMeasure(idOf('A'), 'color', 'fix'));
     expect(strip('A')).toBe(2);
     // An estimated position (GGA quality 6) in another log: the scale, shared by the shown logs, has a third step.
     act(() => S.addLoaded([nmea('b.nmea', 1, 6, 2, 1)]));
-    act(() => S.setMeasure('B', 'color', 'fix'));
+    act(() => S.setMeasure(idOf('B'), 'color', 'fix'));
     expect([strip('A'), strip('B')]).toEqual([3, 3]);
   });
 });

@@ -114,9 +114,9 @@ function addOwnLayers(map: MlMap) {
   map.addLayer({ id: 'tlp-fix-text', type: 'symbol', source: 'tlp-fixes', minzoom: FIX_GLYPH_ZOOM, layout: { 'text-field': ['get', 's'], 'text-font': TEXT_FONT, 'text-size': 9, 'text-allow-overlap': true, 'text-ignore-placement': true }, paint: { 'text-color': '#101820' } });
   map.addLayer({ id: 'tlp-flag', type: 'circle', source: 'tlp-flags', paint: { 'circle-radius': 10, 'circle-color': ['get', 'c'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } });
   map.addLayer({ id: 'tlp-flag-text', type: 'symbol', source: 'tlp-flags', layout: { 'text-field': ['get', 'label'], 'text-font': TEXT_FONT, 'text-size': 10, 'text-allow-overlap': true }, paint: { 'text-color': '#ffffff' } });
-  // Dots for tracks too small to see at this zoom; clicking one zooms to it.
+  // Dots for tracks too small to see at this zoom, each with its track's letter; clicking one zooms to it.
   map.addLayer({ id: 'tlp-mark', type: 'symbol', source: 'tlp-marks', layout: { 'icon-image': ['get', 'icon'], 'icon-allow-overlap': true, 'icon-ignore-placement': true } });
-  map.addLayer({ id: 'tlp-mark-text', type: 'symbol', source: 'tlp-marks', layout: { 'text-field': ['get', 'id'], 'text-font': TEXT_FONT, 'text-size': 12, 'text-allow-overlap': true, 'text-ignore-placement': true }, paint: { 'text-color': '#ffffff' } });
+  map.addLayer({ id: 'tlp-mark-text', type: 'symbol', source: 'tlp-marks', layout: { 'text-field': ['get', 'letter'], 'text-font': TEXT_FONT, 'text-size': 12, 'text-allow-overlap': true, 'text-ignore-placement': true }, paint: { 'text-color': '#ffffff' } });
   // Each shown track's dot at the cursor; hollow (h) at its nearest fix where it has no fix near then, in a gap.
   const hollow = ['==', ['get', 'h'], 1];
   map.addLayer({ id: 'tlp-cursor-ring', type: 'circle', source: 'tlp-cursors', layout: { 'circle-sort-key': ['get', 'z'] }, paint: { 'circle-radius': 10, 'circle-color': '#ffffff', 'circle-opacity': ['case', hollow, 0, 1] as never, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': ['case', hollow, 2, 0] as never } });
@@ -516,15 +516,21 @@ function start(ml: MapLibre, container: HTMLDivElement): () => void {
     const v = S.dim.value;
     if (ready.value && map.getLayer('tlp-fade')) map.setPaintProperty('tlp-fade', 'background-opacity', v);
   }));
-  // From 0: a file read before MapLibre had loaded asked for a fit before this map existed, and still gets it.
-  let lastFit = 0;
+  // The fit the shown tracks are owed (see fitOwed), made once a style is up: the first, or a new basemap's. Tracks
+  // added before this map existed are owed one too. It waits for the panel and timeline to render, so the padding sees
+  // them, and is made once however many asked for it meanwhile.
   disposers.push(effect(() => {
-    const f = S.fitRequest.value;
-    if (f === lastFit) return;
-    lastFit = f;
+    if (!S.fitOwed.value) return;
     fitting(true);
-    // Fit after the panel and timeline have rendered, so the padding sees them.
-    if (ready.peek()) requestAnimationFrame(() => requestAnimationFrame(() => fit())); else map.once('idle', () => fit());
+    if (!ready.value) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        S.fitOwed.value = false;
+        fit();
+      });
+    });
+    // A map taken away, or a style that went before the frames came, leaves the fit owed.
+    return () => cancelAnimationFrame(frame);
   }));
 
   const ro = new ResizeObserver(() => map.resize());

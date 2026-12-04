@@ -23,9 +23,9 @@ test('selects a newly added track and scrolls the list to its card', async ({ pa
   await open(page, 'central-park-loop.nmea', 'central-park-loop-vendor.gpx', 'roosevelt-island-run.gpx', 'hudson-greenway-evening.log', 'hudson-overnight.gpx');
   await expect(page.locator('.track-row')).toHaveCount(5);
   // Of several added together, the first is selected.
-  await expect(page.locator('.track-row.is-selected')).toHaveAttribute('data-track', 'A');
+  await expect(page.locator('.track-row.is-selected')).toHaveAttribute('data-letter', 'A');
   await open(page, 'lower-manhattan-walk.gpx');
-  const row = page.locator('.track-row[data-track="F"]');
+  const row = page.locator('.track-row[data-letter="F"]');
   await expect(row).toHaveClass(/is-selected/);
   await expect(page.locator('.track-row.is-selected')).toHaveCount(1);
   // Its open card is in view, not below the fold of the track list.
@@ -50,7 +50,7 @@ test('loads the sample ride and draws the tracks', async ({ page }) => {
   await mapSettled(page);
   // The selected track is drawn again on top, picked by MapLibre global state.
   await expect(page.locator('.map')).toHaveAttribute('data-sel-lines', /^[1-9]\d*$/);
-  await page.locator('.track-row[data-track="B"] .track-main').click();
+  await page.locator('.track-row[data-letter="B"] .track-main').click();
   await page.getByRole('button', { name: 'Fit the tracks' }).click();
   await expect(page.locator('.map')).toHaveAttribute('data-sel-lines', /^[1-9]\d*$/);
   expect(errors).toEqual([]);
@@ -128,7 +128,7 @@ test('sizes the settings sheet to its contents, and never past the window', asyn
 
 test('keeps the big badge on the properties page as round as the small ones', async ({ page }) => {
   await open(page, 'central-park-loop-motion.csv');
-  const small = (await page.locator('.track-row[data-track="A"] .badge').boundingBox())!;
+  const small = (await page.locator('.track-row[data-letter="A"] .badge').boundingBox())!;
   expect(Math.abs(small.width - small.height)).toBeLessThanOrEqual(1);
   await page.locator('.track-row.is-selected').getByRole('button', { name: /^Properties/ }).click();
   const big = (await page.locator('.details-title .badge').boundingBox())!;
@@ -166,7 +166,7 @@ test("shows a track's name in full on hover, with its file's line from the prope
   const shortName = page.locator('.track-row .track-name', { hasText: 'short.gpx' });
   // Both loaded (and the list settled) before pointing at a name.
   await expect(page.locator('.track-row')).toHaveCount(2);
-  await expect(page.locator('.track-row[data-track="B"]')).toHaveClass(/is-selected/);
+  await expect(page.locator('.track-row[data-letter="B"]')).toHaveClass(/is-selected/);
   // The app's own bubble (its short pause is pinned in tests/component/tips.test.tsx), a line each.
   const tip = page.locator('.tip-bubble');
   await longName.hover();
@@ -204,7 +204,7 @@ test('keeps a hover bubble over its button by the edges of the window', async ({
 test('renames a track in place, in a text box right where its name was', async ({ page }) => {
   // What the box holds and selects, and the new name everywhere else the track is named: rename.test.tsx.
   await open(page, 'central-park-loop.nmea', 'central-park-loop-vendor.gpx');
-  const row = page.locator('.track-row[data-track="B"]');
+  const row = page.locator('.track-row[data-letter="B"]');
   await row.locator('.track-main').click();
   await expect(row).toHaveClass(/is-selected/);
   const name = row.locator('.track-name');
@@ -349,11 +349,11 @@ test('moves a track up or down the list by dragging its grip in select mode', as
   await open(page, 'central-park-loop.nmea', 'roosevelt-island-run.gpx', 'lower-manhattan-walk.gpx');
   await mapSettled(page);
   await page.getByRole('button', { name: 'Select', exact: true }).click();
-  const order = () => page.locator('.track-row').evaluateAll((rows) => rows.map((r) => (r as HTMLElement).dataset.track));
+  const order = () => page.locator('.track-row').evaluateAll((rows) => rows.map((r) => (r as HTMLElement).dataset.letter));
   expect(await order()).toEqual(['A', 'B', 'C']);
   // A's grip, pressed and dragged down past the middle of C's row.
   const g = (await page.getByRole('button', { name: 'Move track A' }).boundingBox())!;
-  const c = (await page.locator('.track-row[data-track="C"]').boundingBox())!;
+  const c = (await page.locator('.track-row[data-letter="C"]').boundingBox())!;
   await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
   await page.mouse.down();
   await page.mouse.move(g.x + g.width / 2, c.y + c.height * 0.8, { steps: 12 });
@@ -384,7 +384,7 @@ test('combines two logs from select mode: the new track, its logs on the map and
   expect(b.x + b.width - (r.x + r.width)).toBeLessThan(12);
   await bar.getByRole('button', { name: 'Combine' }).click();
 
-  const row = page.locator('.track-row[data-track="C"]');
+  const row = page.locator('.track-row[data-letter="C"]');
   await expect(row.locator('.track-name')).toHaveText('A+B Combined Track');
   await expect(row).toHaveClass(/is-selected/);
   await expect(row.getByRole('region', { name: 'Sources' }).getByRole('listitem')).toHaveCount(2);
@@ -448,7 +448,7 @@ test('draws a dot for each track too small to see, a combined track\'s diamond i
   await page.getByRole('checkbox', { name: /^Select track B:/ }).click();
   await page.getByRole('checkbox', { name: /^Select track C:/ }).click();
   await page.getByRole('button', { name: 'Combine' }).click();
-  await expect(page.locator('.track-row[data-track="D"]')).toBeVisible();
+  await expect(page.locator('.track-row[data-letter="D"]')).toBeVisible();
   await page.getByRole('button', { name: 'Fit the tracks' }).click();
   await expect(page.locator('.map')).toHaveAttribute('data-marks', '2', { timeout: 20_000 });
 });
@@ -676,7 +676,7 @@ test("opens a file's own time zone list in a short window with its zones in view
   // the top beside the panel: at 844 x 340 it had no room left for a single zone.
   await page.setViewportSize({ width: 844, height: 340 });
   await open(page, 'central-park-loop-motion.csv');
-  await page.locator('.track-row[data-track="A"]').getByRole('button', { name: /^Properties/ }).click();
+  await page.locator('.track-row[data-letter="A"]').getByRole('button', { name: /^Properties/ }).click();
   await page.locator('[data-clock-trigger]').click();
   // Two zones at least, whole, inside the list and the window.
   const inView = await page.locator('.zone-picker.clock').evaluate((sheet) => {
@@ -809,15 +809,15 @@ test('opens an hour-long log with motion data and draws its acceleration', async
 test('hovering a lane snaps to that track, and clicking a collapsed lane selects it', async ({ page }) => {
   // Two loggers carried together: lined up by clock, so both lanes cover the same time.
   await open(page, 'central-park-loop.nmea', 'central-park-loop-vendor.gpx');
-  await expect(page.locator('.track-row[data-track="A"]')).toHaveClass(/is-selected/);
-  const laneB = (await page.locator('.lane[data-track="B"]').boundingBox())!;
+  await expect(page.locator('.track-row[data-letter="A"]')).toHaveClass(/is-selected/);
+  const laneB = (await page.locator('.lane[data-letter="B"]').boundingBox())!;
   const x = laneB.x + 150 + (laneB.width - 150) * 0.3;
   await page.mouse.move(x, laneB.y + laneB.height / 2);
   // The readout follows the lane under the pointer.
   await expect(page.locator('.tl-head .badge')).toHaveText('B');
   await page.mouse.click(x, laneB.y + laneB.height / 2);
-  await expect(page.locator('.track-row[data-track="B"]')).toHaveClass(/is-selected/);
-  await expect.poll(async () => (await page.locator('.lane[data-track="B"]').boundingBox())!.height).toBeGreaterThan(40);
+  await expect(page.locator('.track-row[data-letter="B"]')).toHaveClass(/is-selected/);
+  await expect.poll(async () => (await page.locator('.lane[data-letter="B"]').boundingBox())!.height).toBeGreaterThan(40);
 });
 
 test('fits the zoomed part of the timeline on the map', async ({ page }) => {
@@ -856,7 +856,7 @@ test('has no serious accessibility problems in select mode, or on a combined tra
   await page.getByRole('checkbox', { name: /^Select track B:/ }).click();
   await page.getByRole('checkbox', { name: /^Select track C:/ }).click();
   await page.getByRole('button', { name: 'Combine' }).click();
-  await page.locator('.track-row[data-track="D"]').getByRole('button', { name: 'Adjust' }).click();
+  await page.locator('.track-row[data-letter="D"]').getByRole('button', { name: 'Adjust' }).click();
   await expect(page.getByRole('slider', { name: 'Trust in each source' })).toBeVisible();
   expect(await serious()).toEqual([]);
 });

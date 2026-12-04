@@ -24,8 +24,8 @@ export function sourceNames(track: ComboTrack): string[] {
 export function sourceTitles(item: TrackItem, track: ComboTrack): string[] {
   const list = S.items.value;
   return track.combo.sources.map((s, k) => {
-    // The same track, or (its time zone changed since) the same file under the letter it had.
-    const x = list.find((it) => it.track === s.track) ?? list.find((it) => it.id === item.sources?.[k] && it.track.file === s.track.file);
+    // The same track, or (its time zone or speed unit changed since, which makes a new copy of it) the track it was.
+    const x = list.find((it) => it.track === s.track) ?? list.find((it) => it.id === item.sources?.[k]);
     return x ? trackName(x) : s.track.file;
   });
 }

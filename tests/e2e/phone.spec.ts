@@ -61,7 +61,7 @@ test("gives the sheet's whole height to the list: no title bar, and Minimize at 
     expect(await page.locator('.panel .sec-head').first().evaluate((h) => h.scrollWidth - h.clientWidth), `${width} px`).toBeLessThanOrEqual(1);
   }
   // The same on the Properties page, at the right of Back.
-  await page.locator('.track-row[data-track="A"]').getByRole('button', { name: /^Properties/ }).click();
+  await page.locator('.track-row[data-letter="A"]').getByRole('button', { name: /^Properties/ }).click();
   await expect(page.locator('.details-top').getByRole('button', { name: 'Minimize the panel' })).toBeInViewport();
 });
 
@@ -286,7 +286,7 @@ test("opens a file's own time zone list as a bottom sheet too, not beside the pa
   // It took the desktop's place, right of the panel: at x 380 on a 412px phone.
   await open(page, 'central-park-loop-motion.csv');
   await showList(page);
-  await page.locator('.track-row[data-track="A"]').getByRole('button', { name: /^Properties/ }).click();
+  await page.locator('.track-row[data-letter="A"]').getByRole('button', { name: /^Properties/ }).click();
   await page.locator('[data-clock-trigger]').click();
   const vp = page.viewportSize()!;
   const list = (await page.locator('.zone-picker.clock').boundingBox())!;
@@ -296,7 +296,7 @@ test("opens a file's own time zone list as a bottom sheet too, not beside the pa
 test('opens the properties page at the top', async ({ page }) => {
   await open(page, 'central-park-loop-truncated.nmea');
   await showList(page);
-  await page.locator('.track-row[data-track="A"]').getByRole('button', { name: /^Properties/ }).click();
+  await page.locator('.track-row[data-letter="A"]').getByRole('button', { name: /^Properties/ }).click();
   await expect(page.getByRole('button', { name: 'Back' })).toBeInViewport();
   await expect(page.getByText('Last line cut off')).toBeVisible();
 });
@@ -316,7 +316,7 @@ test('keeps the corrected-fix explanation inside the window on a phone on its si
   await page.setViewportSize({ width: 915, height: 412 });
   await open(page, 'central-park-loop.nmea');
   await showList(page);
-  await page.locator('.track-row[data-track="A"]').getByRole('button', { name: /^Properties/ }).click();
+  await page.locator('.track-row[data-letter="A"]').getByRole('button', { name: /^Properties/ }).click();
   await page.locator('dt', { hasText: 'Corrected fixes' }).locator('.computed-btn').tap();
   await expect(page.getByRole('tooltip')).toBeVisible();
   const tip = (await page.getByRole('tooltip').boundingBox())!;
@@ -449,13 +449,13 @@ test('moves a track by dragging its grip with a finger in select mode, without s
   await open(page, 'central-park-loop.nmea', 'roosevelt-island-run.gpx', 'lower-manhattan-walk.gpx');
   await showList(page);
   await page.getByRole('button', { name: 'Select', exact: true }).click();
-  const order = () => page.locator('.track-row').evaluateAll((rows) => rows.map((r) => (r as HTMLElement).dataset.track));
+  const order = () => page.locator('.track-row').evaluateAll((rows) => rows.map((r) => (r as HTMLElement).dataset.letter));
   await expect.poll(order).toEqual(['A', 'B', 'C']);
   const pane = page.locator('.panel-body');
   const scrolled = await pane.evaluate((el) => el.scrollTop);
   // C's grip, dragged up with a finger past the middle of A's row.
   const g = (await page.getByRole('button', { name: 'Move track C' }).boundingBox())!;
-  const a = (await page.locator('.track-row[data-track="A"]').boundingBox())!;
+  const a = (await page.locator('.track-row[data-letter="A"]').boundingBox())!;
   await swipeUp(page, g.x + g.width / 2, g.y + g.height / 2, g.y + g.height / 2 - (a.y + a.height * 0.3));
   await expect.poll(order).toEqual(['C', 'A', 'B']);
   expect(await pane.evaluate((el) => el.scrollTop)).toBe(scrolled);

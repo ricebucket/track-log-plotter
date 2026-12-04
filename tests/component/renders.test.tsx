@@ -14,12 +14,13 @@ vi.mock('../../src/time/zones', async (real) => {
 });
 vi.mock('../../src/ui/labels', async (real) => {
   const m = await real<typeof import('../../src/ui/labels')>();
-  return { ...m, nameTip: (item: Parameters<typeof m.nameTip>[0]) => { calls.rows.push(item.id); return m.nameTip(item); } };
+  return { ...m, nameTip: (item: Parameters<typeof m.nameTip>[0]) => { calls.rows.push(item.letter); return m.nameTip(item); } };
 });
 
 import { App } from '../../src/ui/App';
 import * as S from '../../src/state/store';
 import { load } from '../helpers/fixtures';
+import { idOf } from '../helpers/letters';
 
 let appRenders = 0;
 const CountingMap = () => { appRenders++; return <div data-testid="map" />; };
@@ -48,10 +49,10 @@ describe('redraws', () => {
   it("leaves the app alone for a new name or a new trust share", () => {
     S.addLoaded([load('stanford-drive-car.nmea'), load('stanford-drive-phone.gpx')]);
     render(<App Map={CountingMap} />);
-    act(() => { S.startSelect(); S.toggleTick('A'); S.toggleTick('B'); S.combineTicked(); });
+    act(() => { S.startSelect(); S.toggleTick(idOf('A')); S.toggleTick(idOf('B')); S.combineTicked(); });
     const before = appRenders;
-    act(() => S.renameTrack('A', 'Car'));
-    for (let i = 0; i < 5; i++) act(() => { S.applyTrust('C', [0.3 + i * 0.05, 0.7 - i * 0.05]); });
+    act(() => S.renameTrack(idOf('A'), 'Car'));
+    for (let i = 0; i < 5; i++) act(() => { S.applyTrust(idOf('C'), [0.3 + i * 0.05, 0.7 - i * 0.05]); });
     // Before: 6 renders of the whole app.
     expect(appRenders - before).toBe(0);
     // It still redraws when it has to: the last track removed brings back the start screen.
@@ -62,18 +63,18 @@ describe('redraws', () => {
   it("redraws only the combined track's row for each new trust share, and only the changed row for a new halo", () => {
     S.addLoaded(['stanford-drive-car.nmea', 'stanford-drive-phone.gpx', 'central-park-loop.nmea', 'roosevelt-island-run.gpx', 'lower-manhattan-walk.gpx'].map(load));
     render(<App Map={CountingMap} />);
-    act(() => { S.startSelect(); S.toggleTick('A'); S.toggleTick('B'); S.combineTicked(); });
+    act(() => { S.startSelect(); S.toggleTick(idOf('A')); S.toggleTick(idOf('B')); S.combineTicked(); });
     expect(document.querySelectorAll('.track-row')).toHaveLength(6);
     calls.rows = [];
-    for (let i = 0; i < 5; i++) act(() => { S.applyTrust('F', [0.3 + i * 0.05, 0.7 - i * 0.05]); });
+    for (let i = 0; i < 5; i++) act(() => { S.applyTrust(idOf('F'), [0.3 + i * 0.05, 0.7 - i * 0.05]); });
     // Before: all 6 rows, 5 times.
     expect(calls.rows).toEqual(['F', 'F', 'F', 'F', 'F']);
     calls.rows = [];
-    act(() => { S.setMeasure('C', 'halo', 'sats'); });
+    act(() => { S.setMeasure(idOf('C'), 'halo', 'sats'); });
     expect(calls.rows).toEqual(['C']);
     // Another track selected: the two rows whose card opens or closes.
     calls.rows = [];
-    act(() => S.select('D'));
+    act(() => S.select(idOf('D')));
     expect(calls.rows.sort()).toEqual(['D', 'F']);
   });
 
@@ -83,13 +84,13 @@ describe('redraws', () => {
     act(() => S.startSelect());
     expect(document.querySelectorAll('.track-row .grip')).toHaveLength(3);
     calls.rows = [];
-    act(() => { S.setMeasure('A', 'halo', 'sats'); });
+    act(() => { S.setMeasure(idOf('A'), 'halo', 'sats'); });
     // Before: all 3 rows, each asking whether the list has other tracks to move past.
     expect(calls.rows).toEqual(['A']);
     // Moved, the rows only change places.
     calls.rows = [];
-    act(() => S.moveTrack('C', 0));
+    act(() => S.moveTrack(idOf('C'), 0));
     expect(calls.rows).toEqual([]);
-    expect([...document.querySelectorAll('.track-row')].map((r) => (r as HTMLElement).dataset.track)).toEqual(['C', 'A', 'B']);
+    expect([...document.querySelectorAll('.track-row')].map((r) => (r as HTMLElement).dataset.letter)).toEqual(['C', 'A', 'B']);
   });
 });

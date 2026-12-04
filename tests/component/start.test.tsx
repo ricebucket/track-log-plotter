@@ -46,7 +46,7 @@ function trickle() {
 }
 
 beforeEach(() => S.resetForTests());
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('the window title', () => {
   it("is the app's name in the language in use", () => {
@@ -131,7 +131,9 @@ describe('the sample ride', () => {
     await act(async () => { await vi.waitFor(() => expect(logs.size).toBe(2)); });
     await act(() => S.openFiles([new File([fixture('lower-manhattan-walk.gpx')], 'lower-manhattan-walk.gpx'), new File(['just some notes'], 'notes.txt')]));
     expect(S.items.value.map((x) => x.track.file)).toEqual(['lower-manhattan-walk.gpx']);
-    const fits = S.fitRequest.value, errors = S.loadErrors.value;
+    // The map has fitted the walk.
+    S.fitOwed.value = false;
+    const errors = S.loadErrors.value;
     expect(errors.map((e) => e.file)).toEqual(['notes.txt']);
     await act(async () => {
       for (const l of logs.values()) l.rest();
@@ -139,8 +141,30 @@ describe('the sample ride', () => {
     });
     expect(S.items.value.map((x) => x.track.file)).toEqual(['lower-manhattan-walk.gpx']);
     expect(S.selected.value?.track.file).toBe('lower-manhattan-walk.gpx');
-    expect(S.fitRequest.value).toBe(fits);
+    expect(S.fitOwed.value).toBe(false);
     expect(S.loadErrors.value).toEqual(errors);
+  });
+
+  it("leaves the samples out once files of the user's own are opened while the samples are being read", async () => {
+    // They had arrived before the user's file was opened, so the check made then let them through: read after it, they
+    // took its selection and the map.
+    serve();
+    const held: (() => void)[] = [];
+    const text = Blob.prototype.text;
+    vi.spyOn(Blob.prototype, 'text').mockImplementation(function (this: Blob) {
+      const read = () => text.call(this);
+      return this instanceof File && S.SAMPLES.some((x) => x.name === this.name) ? new Promise((done) => { held.push(() => done(read())); }) : read();
+    });
+    const samples = S.loadSample('/');
+    await vi.waitFor(() => expect(held).toHaveLength(2));
+    await S.openFiles([new File([fixture('lower-manhattan-walk.gpx')], 'lower-manhattan-walk.gpx')]);
+    // The map has fitted the walk.
+    S.fitOwed.value = false;
+    for (const go of held) go();
+    await samples;
+    expect(S.items.value.map((x) => x.track.file)).toEqual(['lower-manhattan-walk.gpx']);
+    expect(S.selected.value?.track.file).toBe('lower-manhattan-walk.gpx');
+    expect(S.fitOwed.value).toBe(false);
   });
 
   it('keeps the notices of files opened while others are still being read, and replaces those of a load before', async () => {

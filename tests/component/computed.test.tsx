@@ -7,6 +7,7 @@ import { App } from '../../src/ui/App';
 import * as S from '../../src/state/store';
 import { parseText } from '../../src/parse/index';
 import { load } from '../helpers/fixtures';
+import { idOf } from '../helpers/letters';
 
 const NoMap = () => <div data-testid="map" />;
 const computedButtons = (root: HTMLElement = document.body) =>
@@ -87,7 +88,7 @@ describe('computed values', () => {
 
   it('explains grade wherever it is shown', () => {
     S.addLoaded([load('central-park-loop.nmea')]);
-    S.setMeasure('A', 'color', 'grade');
+    S.setMeasure(idOf('A'), 'color', 'grade');
     render(<App Map={NoMap} />);
     const legendWhy = computedButtons(document.querySelector('.legend') as HTMLElement)[0];
     expect(legendWhy.getAttribute('aria-label')).toContain(explain.grade());

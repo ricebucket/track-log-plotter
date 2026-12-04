@@ -89,7 +89,7 @@ export function App({ Map }: { Map: ComponentType }) {
           )}
           {clockItem?.track.clock && (
             <ZonePicker
-              at={clockItem.track.cols.t[0]} value={clockItem.track.clock} title={t('clock.pick', { id: clockItem.id })} quick className="clock"
+              at={clockItem.track.cols.t[0]} value={clockItem.track.clock} title={t('clock.pick', { letter: clockItem.letter })} quick className="clock"
               onPick={(z) => S.setClock(clockItem.id, z)} onClose={() => { S.clockPicker.value = null; }} trigger="[data-clock-trigger]"
             />
           )}

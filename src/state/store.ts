@@ -94,10 +94,10 @@ export const drawOrder = computed(() => visible.value.toReversed());
 export const single = computed(() => visible.value.length === 1);
 export const selected = computed(() => items.value.find((x) => x.id === selectedId.value) ?? items.value[0] ?? null);
 /**
- * The selected track's letter. It changes only when another track gets selected, not when the
+ * The selected track's id. It changes only when another track gets selected, not when the
  * selected one changes (a new trust share, a new name): what reads only this doesn't redraw then.
  */
-export const selectedLetter = computed(() => selected.value?.id ?? null);
+export const selectedTrackId = computed(() => selected.value?.id ?? null);
 export const dark = computed(() => isDarkBasemap(basemap.value));
 
 /** Offsets that line the visible tracks up on the timeline (see alignOffsets). */
@@ -216,17 +216,75 @@ export const timelineView = signal<[number, number] | null>(null);
 /** The track whose file time zone is being picked (properties page), or null. */
 export const clockPicker = signal<string | null>(null);
 export const limitNotice = signal<string | null>(null);
-
-export interface LoadNotice { id: string; file: string; problems: number }
-export const loadNotice = signal<LoadNotice | null>(null);
 export const loadErrors = signal<{ file: string; error: string }[]>([]);
+
+// The notices about tracks are worked out from the tracks in the list, never kept as copies: a track removed takes its
+// part of every notice with it, and as no two tracks ever share an id, nothing a notice holds can come to name another.
+
+/** The tracks the last load added, by id, in the order added: loads that overlap add to it, and the next starts it over. */
+const lastLoad = signal<readonly string[]>([]);
+/** The notices dismissed: each one's key with each track it named then, so a track added since can bring it back. */
+const dismissed = signal<ReadonlySet<string>>(new Set());
+const dismiss = (keys: readonly string[]) => { if (keys.length) dismissed.value = new Set([...dismissed.value, ...keys]); };
+const inList = (id: string) => items.value.find((x) => x.id === id);
+
+/** A computed value that hands on its last value while a new one is the same: what reads it isn't redrawn for nothing. */
+function sameAsBefore<T>(work: () => T) {
+  let last: T | undefined, key: string | undefined;
+  return computed(() => {
+    const v = work(), k = JSON.stringify(v);
+    if (k !== key) { key = k; last = v; }
+    return last as T;
+  });
+}
+
+/** Problems that lose nothing (bytes taken out, sentences split, lines without a sentence): the load notice tells of these. */
+const UNLOSSY = new Set(['glued', 'garbage', 'noSentence']);
+const unlossy = (track: LoadedTrack) => track.problems.filter((p) => UNLOSSY.has(p.kind)).length;
+
+export interface LoadNotice { id: string; problems: number }
+/** The first track of the last load whose file had problems that lose nothing, while it is in the list. */
+export const loadNotice = sameAsBefore<LoadNotice | null>(() => {
+  const off = dismissed.value;
+  for (const id of lastLoad.value) {
+    const x = inList(id);
+    const problems = x ? unlossy(x.track) : 0;
+    if (problems && !off.has(`problems:${id}`)) return { id, problems };
+  }
+  return null;
+});
+
+/** Dismisses the load notice, for every track the last load has added so far. */
+export function dismissLoadNotice() {
+  dismiss(lastLoad.peek().map((id) => `problems:${id}`));
+}
 
 /** What a log can lose as it's read: each kind gets one message, naming the files (the user's rule). */
 export const DROP_KINDS = ['timeless', 'void', 'badPosition', 'nullIsland', 'held', 'checksum', 'truncated', 'badRows', 'badXml', 'unclosed', 'eleZero'] as const;
 export type DropKind = (typeof DROP_KINDS)[number];
-/** One message per kind of points left out: each file and how many (null where a count doesn't apply). */
-export interface DropNotice { kind: DropKind; files: { id: string; file: string; n: number | null }[] }
-export const dropNotices = signal<DropNotice[]>([]);
+/** One message per kind of points left out: each track and how many (null where a count doesn't apply). */
+export interface DropNotice { kind: DropKind; files: { id: string; n: number | null }[] }
+
+/** The messages for points the last load left out, one per kind in a fixed order, naming its tracks in the list. */
+export const dropNotices = sameAsBefore<DropNotice[]>(() => {
+  const off = dismissed.value, out: DropNotice[] = [];
+  for (const id of lastLoad.value) {
+    const x = inList(id);
+    if (!x) continue;
+    for (const [kind, n] of dropsOf(x.track)) {
+      if (off.has(`drop:${kind}:${id}`)) continue;
+      let d = out.find((y) => y.kind === kind);
+      if (!d) out.push(d = { kind, files: [] });
+      d.files.push({ id, n });
+    }
+  }
+  return out.sort((a, b) => DROP_KINDS.indexOf(a.kind) - DROP_KINDS.indexOf(b.kind));
+});
+
+/** Dismisses a kind's message, for the tracks it names now. */
+export function dismissDrop(kind: DropKind) {
+  dismiss(dropNotices.peek().find((d) => d.kind === kind)?.files.map((f) => `drop:${kind}:${f.id}`) ?? []);
+}
 
 /** What a log lost as it was read, by kind (null: a count doesn't apply), from its reader's notes and problems. */
 export function dropsOf(track: LoadedTrack): [DropKind, number | null][] {
@@ -243,8 +301,6 @@ export function dropsOf(track: LoadedTrack): [DropKind, number | null][] {
   return out;
 }
 
-/** Problems that lose nothing (bytes taken out, sentences split, lines without a sentence): the load notice tells of these. */
-const UNLOSSY = new Set(['glued', 'garbage', 'noSentence']);
 export const skippedCount = signal(0);
 export const loadingCount = signal(0);
 /**
@@ -261,17 +317,37 @@ export const ticked = signal<string[]>([]);
 export type ComboNotice =
   /** ids: the tracks ticked, while each shares time with another as they are: "Combine anyway" combines them.
    * none: they don't (worded so). */
-  | { kind: 'zone'; id: string; file: string; ids: string[] | null; none: boolean }
+  | { kind: 'zone'; id: string; ids: string[] | null; none: boolean }
   /** pair: of three tracks ticked, the two that are one recording. */
   | { kind: 'duplicate'; pair: [string, string] | null }
   | { kind: 'apart'; track: ComboTrack; ids: string[] }
   | { kind: 'full' }
   | { kind: 'empty' }
   | { kind: 'tooLong' };
-export const comboNotice = signal<ComboNotice | null>(null);
+/** What pressing Combine last ran into, as it found it: what shows of it is comboNotice. */
+export const comboAsk = signal<ComboNotice | null>(null);
 
-/** Bumped when the map should zoom to the visible tracks. */
-export const fitRequest = signal(0);
+/** The tracks a notice of Combine's is about. */
+function comboIds(c: ComboNotice): readonly string[] {
+  return c.kind === 'zone' ? [c.id, ...(c.ids ?? [])] : c.kind === 'duplicate' ? (c.pair ?? []) : c.kind === 'apart' ? c.ids : [];
+}
+
+/** What Combine ran into, while every track it is about is in the list: it goes with any of them. */
+export const comboNotice = computed(() => {
+  const c = comboAsk.value;
+  return c && comboIds(c).every(inList) ? c : null;
+});
+
+export function dismissCombo() {
+  comboAsk.value = null;
+}
+
+/**
+ * Whether the map owes the shown tracks a fit: set when tracks are added, and cleared by the map as it makes the fit.
+ * Kept as state rather than sent as an event, so a map that isn't ready yet makes the fit once it is, however late:
+ * MapLibre loads after the interface, and each new basemap loads its style.
+ */
+export const fitOwed = signal(false);
 /** The map's current view, for the Google Maps link. */
 export const mapView = signal({ lat: 40.7705, lon: -73.9655, zoom: 13, bearing: 0, pitch: 0 });
 
@@ -288,39 +364,43 @@ export function addLoaded(loaded: LoadedTrack[]) {
       select(r.added[0]);
       reveal.value = r.added[0];
       if (page.value.kind === 'details') page.value = { kind: 'tracks' };
-      const added = r.added.map((id) => r.items.find((x) => x.id === id)!);
-      // Points left out, one message per kind across the files; problems that lose nothing, the load notice.
-      const unlossy = (x: TrackItem) => x.track.problems.filter((p) => UNLOSSY.has(p.kind)).length;
-      const withProblems = added.find((x) => unlossy(x) > 0);
-      loadNotice.value = withProblems ? { id: withProblems.id, file: withProblems.track.file, problems: unlossy(withProblems) } : null;
-      const drops = dropNotices.value.map((d) => ({ ...d, files: [...d.files] }));
-      for (const x of added) {
-        for (const [kind, n] of dropsOf(x.track)) {
-          let d = drops.find((y) => y.kind === kind);
-          if (!d) drops.push(d = { kind, files: [] });
-          d.files.push({ id: x.id, file: x.track.file, n });
-        }
-      }
-      dropNotices.value = drops.sort((a, b) => DROP_KINDS.indexOf(a.kind) - DROP_KINDS.indexOf(b.kind));
-      fitRequest.value++;
+      // What reading them lost: the notices follow from the tracks (see loadNotice and dropNotices).
+      lastLoad.value = [...lastLoad.value, ...r.added];
+      fitOwed.value = true;
       cursorT.value = null;
     }
     skippedCount.value = r.skipped;
   });
 }
 
-/** Bumped each time the user opens files of their own: the sample logs, if still on their way, are then left out. */
+/** Bumped each time the user opens files of their own. */
 let ownOpens = 0;
+
+/** Who asked for files to be read: the user, or the sample ride, with the user's opens counted when it was asked for. */
+type Origin = 'own' | { sampleAt: number };
+
+/**
+ * The one rule for what a load may add: files of the user's own always; the sample logs only while the user has opened
+ * no files of their own since asking for them, however far the samples have come (still arriving, or being read). They
+ * would take the selection and the map from the user's files, and crowd the list.
+ */
+const wanted = (origin: Origin) => origin === 'own' || origin.sampleAt === ownOpens;
 
 export async function openFiles(files: File[]) {
   if (!files.length) return;
   ownOpens++;
-  await readFiles(files);
+  await readFiles(files, 'own');
 }
 
-async function readFiles(files: File[]) {
+async function readFiles(files: File[], origin: Origin) {
   // A new load replaces the last one's errors and messages; loads that overlap keep each other's.
-  if (!loadingCount.value) { loadErrors.value = []; dropNotices.value = []; }
+  if (!loadingCount.value) {
+    batch(() => {
+      loadErrors.value = [];
+      lastLoad.value = [];
+      dismissed.value = new Set();
+    });
+  }
   loadingCount.value += files.length;
   let results: ParseResult[] = [];
   try {
@@ -329,6 +409,7 @@ async function readFiles(files: File[]) {
   } finally {
     loadingCount.value -= files.length;
   }
+  if (!wanted(origin)) return;
   const ok = results.flatMap((r) => (r.ok ? [r.track] : []));
   const errors = results.flatMap((r) => (r.ok ? [] : [{ file: r.file, error: r.error }]));
   if (errors.length) loadErrors.value = [...loadErrors.value, ...errors];
@@ -368,7 +449,7 @@ async function readBody(res: Response, came: (bytes: number) => void): Promise<B
  */
 export async function loadSample(base = import.meta.env.BASE_URL) {
   // The start screen holds its buttons from the first click, and shows a bar filling as the logs come in.
-  const opens = ownOpens;
+  const origin: Origin = { sampleAt: ownOpens };
   loadingCount.value += SAMPLES.length;
   const total = SAMPLES.reduce((n, x) => n + x.bytes, 0);
   let arrived = 0;
@@ -389,12 +470,11 @@ export async function loadSample(base = import.meta.env.BASE_URL) {
     } finally {
       loadingCount.value -= SAMPLES.length;
     }
-    // Files of the user's own, dropped meanwhile, have taken the start screen's place: the samples would only crowd them.
-    if (ownOpens !== opens) return;
+    if (!wanted(origin)) return;
     const files = got.filter((f): f is File => f !== null);
     const failed = SAMPLES.filter((_, k) => !got[k]).map(({ name }) => ({ file: name, error: 'unreadable' as const }));
-    if (files.length) await readFiles(files);
-    if (failed.length) loadErrors.value = files.length ? [...failed, ...loadErrors.value] : failed;
+    if (files.length) await readFiles(files, origin);
+    if (failed.length && wanted(origin)) loadErrors.value = files.length ? [...failed, ...loadErrors.value] : failed;
   } finally {
     sampleProgress.value = null;
   }
@@ -426,10 +506,15 @@ export function renameTrack(id: string, name: string) {
   if (next.some((x, i) => x !== now[i])) items.value = next;
 }
 
-/** What a notice should call a track: its name now (it may have been renamed since), else the file the notice named. */
-export function nameFor(id: string, file: string): string {
-  const x = items.value.find((it) => it.id === id);
-  return x && x.track.file === file ? trackName(x) : file;
+/** The letter a track in the list shows, or '' once it has gone. */
+export function letterOf(id: string): string {
+  return items.value.find((x) => x.id === id)?.letter ?? '';
+}
+
+/** What the app calls a track in the list now (it may have been renamed since a notice came), or '' once it has gone. */
+export function nameOf(id: string): string {
+  const x = inList(id);
+  return x ? trackName(x) : '';
 }
 
 export function setMeasure(id: string, which: 'color' | 'halo', key: ColorKey | HaloKey) {
@@ -468,21 +553,6 @@ export function applyAll(id: string) {
   items.value = applyToAll(items.value, id);
 }
 
-/**
- * Drops the notices about tracks that are gone: their buttons would open nothing, and their letters would name
- * another track given the same letter later.
- */
-function forgetNotices(gone: readonly string[]) {
-  if (loadNotice.value && gone.includes(loadNotice.value.id)) loadNotice.value = null;
-  if (dropNotices.value.some((d) => d.files.some((f) => gone.includes(f.id)))) {
-    dropNotices.value = dropNotices.value.map((d) => ({ ...d, files: d.files.filter((f) => !gone.includes(f.id)) })).filter((d) => d.files.length);
-  }
-  const c = comboNotice.value, isGone = (id: string) => gone.includes(id);
-  if ((c?.kind === 'zone' && (isGone(c.id) || c.ids?.some(isGone))) || (c?.kind === 'duplicate' && c.pair?.some(isGone)) || (c?.kind === 'apart' && c.ids.some(isGone))) {
-    comboNotice.value = null;
-  }
-}
-
 /** A file being exported: its name and how far it has come (0 to 1); shown once it has taken a while, or failed. */
 export interface ExportJob { file: string; done: number; shown: boolean; failed?: boolean }
 export const exportJob = signal<ExportJob | null>(null);
@@ -500,7 +570,7 @@ export function moveTrack(id: string, to: number) {
   next.splice(k, 0, ...next.splice(from, 1));
   batch(() => {
     items.value = next;
-    reorderNote.value = t('reorder.moved', { id, place: k + 1, n: next.length });
+    reorderNote.value = t('reorder.moved', { letter: list[from].letter, place: k + 1, n: next.length });
   });
 }
 
@@ -510,7 +580,6 @@ export function remove(id: string) {
     ticked.value = ticked.value.filter((x) => x !== id);
     if (selectedId.value === id) selectedId.value = items.value[0]?.id ?? null;
     if (page.value.kind === 'details' && page.value.id === id) page.value = { kind: 'tracks' };
-    forgetNotices([id]);
   });
 }
 
@@ -521,7 +590,7 @@ export function startSelect() {
     selecting.value = true;
     ticked.value = [];
     picker.value = null;
-    comboNotice.value = null;
+    comboAsk.value = null;
   });
 }
 
@@ -530,10 +599,10 @@ export function endSelect() {
     selecting.value = false;
     ticked.value = [];
     reorderNote.value = '';
-    const c = comboNotice.value;
-    if (c?.kind === 'apart') comboNotice.value = null;
+    const c = comboAsk.value;
+    if (c?.kind === 'apart') comboAsk.value = null;
     // Still worth checking, but nothing is ticked to combine anyway.
-    else if (c?.kind === 'zone' && c.ids) comboNotice.value = { ...c, ids: null };
+    else if (c?.kind === 'zone' && c.ids) comboAsk.value = { ...c, ids: null };
   });
 }
 
@@ -550,9 +619,9 @@ function setTicks(ids: string[]) {
   batch(() => {
     ticked.value = ids;
     // What Combine ran into was about the tracks ticked before: the time zone is still worth checking.
-    const c = comboNotice.value;
-    if (c?.kind === 'apart') comboNotice.value = null;
-    else if (c?.kind === 'zone' && c.ids) comboNotice.value = { ...c, ids: null };
+    const c = comboAsk.value;
+    if (c?.kind === 'apart') comboAsk.value = null;
+    else if (c?.kind === 'zone' && c.ids) comboAsk.value = { ...c, ids: null };
   });
 }
 
@@ -565,7 +634,6 @@ export function removeTicked() {
     items.value = removeTracks(items.value, ids);
     if (selectedId.value && ids.includes(selectedId.value)) selectedId.value = items.value[0]?.id ?? null;
     if (page.value.kind === 'details' && ids.includes(page.value.id)) page.value = { kind: 'tracks' };
-    forgetNotices(ids);
     endSelect();
   });
 }
@@ -587,7 +655,7 @@ export function combineBlock(ids: readonly string[]): 'few' | 'many' | 'combined
 /** The name of a new combined track, from its sources' letters in the order ticked: "B+C Combined Track", then "B+C Combined Track 2". */
 function combinedName(ids: readonly string[]): string {
   const taken = new Set(items.value.flatMap((x) => [x.track.file, trackName(x)]));
-  const p = { ids: ids.join('+') };
+  const p = { letters: ids.map(letterOf).join('+') };
   const base = t('combine.name', p);
   if (!taken.has(base)) return base;
   for (let k = 2; ; k++) { const name = t('combine.nameN', { ...p, n: k }); if (!taken.has(name)) return name; }
@@ -612,19 +680,19 @@ export function confirmZone(): string | null {
 
 function combineIds(ids: string[], zoneChecked: boolean): string | null {
   const its = ids.map((id) => items.value.find((x) => x.id === id)).filter((x): x is TrackItem => !!x);
-  if (its.length !== ids.length) { comboNotice.value = null; return null; }
+  if (its.length !== ids.length) { comboAsk.value = null; return null; }
   const c = checkCombine(its.map((x) => x.track), zoneChecked);
   // Of three tracks, the two that are one recording.
   const pair = (a: number, b: number): [string, string] | null => (its.length > 2 ? [its[a].id, its[b].id] : null);
   if (!c.ok) {
-    if (c.reason === 'zone') comboNotice.value = { kind: 'zone', id: its[c.log].id, file: its[c.log].track.file, ids: c.overlap ? [...ids] : null, none: !c.overlap };
-    else if (c.reason === 'duplicate') comboNotice.value = { kind: 'duplicate', pair: pair(c.a, c.b) };
+    if (c.reason === 'zone') comboAsk.value = { kind: 'zone', id: its[c.log].id, ids: c.overlap ? [...ids] : null, none: !c.overlap };
+    else if (c.reason === 'duplicate') comboAsk.value = { kind: 'duplicate', pair: pair(c.a, c.b) };
     return null;
   }
-  if (items.value.length >= LOAD_LIMIT) { comboNotice.value = { kind: 'full' }; return null; }
+  if (items.value.length >= LOAD_LIMIT) { comboAsk.value = { kind: 'full' }; return null; }
   const r = combineTracks(its.map((x) => x.track), { name: combinedName(its.map((x) => x.id)) });
-  if (!r.ok) { comboNotice.value = r.reason === 'duplicate' ? { kind: 'duplicate', pair: pair(r.a, r.b) } : { kind: r.reason === 'tooLong' ? 'tooLong' : 'empty' }; return null; }
-  if (r.apart) { comboNotice.value = { kind: 'apart', track: r.track, ids }; return null; }
+  if (!r.ok) { comboAsk.value = r.reason === 'duplicate' ? { kind: 'duplicate', pair: pair(r.a, r.b) } : { kind: r.reason === 'tooLong' ? 'tooLong' : 'empty' }; return null; }
+  if (r.apart) { comboAsk.value = { kind: 'apart', track: r.track, ids }; return null; }
   return addCombo(r.track, ids);
 }
 
@@ -636,19 +704,19 @@ export function confirmApart(): string | null {
 
 function addCombo(track: ComboTrack, ids: string[]): string | null {
   const r = addCombined(items.value, track, ids);
-  if (!r.id) { comboNotice.value = { kind: 'full' }; return null; }
+  if (!r.id) { comboAsk.value = { kind: 'full' }; return null; }
   const id = r.id;
   batch(() => {
     items.value = r.items;
     selecting.value = false;
     ticked.value = [];
-    comboNotice.value = null;
+    comboAsk.value = null;
     // Like a newly loaded track: selected, open in the list, and in view. Added hidden because three other
     // tracks already show, its row says so, as when its eye is pressed.
     select(id);
     if (!r.items.find((x) => x.id === id)?.vis) limitNotice.value = id;
     reveal.value = id;
-    fitRequest.value++;
+    fitOwed.value = true;
     cursorT.value = null;
   });
   return id;
@@ -701,7 +769,7 @@ export function openDetails(id: string) {
     page.value = { kind: 'details', id };
     panelMin.value = false;
     picker.value = null;
-    loadNotice.value = null;
+    dismissLoadNotice();
   });
 }
 
@@ -777,15 +845,15 @@ export function clearAll() {
     laneTrack.value = null;
     hiddenTogether = [];
     limitNotice.value = null;
-    loadNotice.value = null;
     loadErrors.value = [];
-    dropNotices.value = [];
+    lastLoad.value = [];
+    dismissed.value = new Set();
     skippedCount.value = 0;
     cursorT.value = null;
     pickedPoint.value = null;
     selecting.value = false;
     ticked.value = [];
-    comboNotice.value = null;
+    comboAsk.value = null;
   });
 }
 
@@ -808,16 +876,17 @@ export function resetForTests() {
     timelineView.value = null;
     laneTrack.value = null;
     limitNotice.value = null;
-    loadNotice.value = null;
     loadErrors.value = [];
-    dropNotices.value = [];
+    lastLoad.value = [];
+    dismissed.value = new Set();
     sampleProgress.value = null;
     skippedCount.value = 0;
     cursorT.value = null;
     pickedPoint.value = null;
     selecting.value = false;
     ticked.value = [];
-    comboNotice.value = null;
+    comboAsk.value = null;
+    fitOwed.value = false;
     reorderNote.value = '';
     exportJob.value = null;
     panelMin.value = false;

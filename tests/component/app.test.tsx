@@ -13,6 +13,7 @@ import { NARROW } from '../../src/ui/hooks';
 import { REMOVE_ASK_MS } from '../../src/ui/TrackRow';
 import { IconChevronDown, IconPanelHide, IconSheetShow } from '../../src/ui/icons';
 import { render as renderInto, type JSX } from 'preact';
+import { idOf } from '../helpers/letters';
 
 const NoMap = () => <div data-testid="map" />;
 
@@ -134,7 +135,7 @@ describe('tracks panel', () => {
   it('shapes each track\'s letter badge by its file format, and names the format on hover', () => {
     loadFixtures('central-park-loop.nmea', 'roosevelt-island-run.gpx', 'central-park-loop-motion.csv');
     render(<App Map={NoMap} />);
-    const badge = (id: string) => document.querySelector(`.track-row[data-track="${id}"] .badge`)!;
+    const badge = (id: string) => document.querySelector(`.track-row[data-letter="${id}"] .badge`)!;
     expect([badge('A').classList.contains('square'), badge('A').getAttribute('title')]).toEqual([true, 'NMEA']);
     expect([badge('B').classList.contains('circle'), badge('B').getAttribute('title')]).toEqual([true, 'GPX']);
     expect([badge('C').classList.contains('hexagon'), badge('C').getAttribute('title')]).toEqual([true, 'Columbus Fusion']);
@@ -153,7 +154,7 @@ describe('tracks panel', () => {
     expect([S.items.value[0].color, S.items.value[0].halo]).toEqual(['hdop', 'speed']);
     expect(screen.getByRole('button', { name: /^Color HDOP Halo Speed \(km\/h\)/ })).toBeTruthy();
     // "One color" and no halo turn into each other.
-    act(() => { S.setMeasure('A', 'color', 'none'); });
+    act(() => { S.setMeasure(idOf('A'), 'color', 'none'); });
     swap();
     expect([S.items.value[0].color, S.items.value[0].halo]).toEqual(['speed', 'off']);
     expect(screen.getByRole('button', { name: /^Color Speed \(km\/h\) Halo None/ })).toBeTruthy();
@@ -161,13 +162,13 @@ describe('tracks panel', () => {
 
   it('hides every track at once, and shows the same ones again', () => {
     loadFixtures('central-park-loop.nmea', 'roosevelt-island-run.gpx', 'central-park-loop-vendor.gpx', 'hudson-greenway-evening.log');
-    act(() => { S.toggleVisible('B'); S.toggleVisible('D'); });
-    expect(S.visible.value.map((x) => x.id)).toEqual(['A', 'C', 'D']);
+    act(() => { S.toggleVisible(idOf('B')); S.toggleVisible(idOf('D')); });
+    expect(S.visible.value.map((x) => x.letter)).toEqual(['A', 'C', 'D']);
     render(<App Map={NoMap} />);
     fireEvent.click(screen.getByRole('button', { name: 'Hide all tracks' }));
     expect(S.visible.value).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: 'Show the tracks again' }));
-    expect(S.visible.value.map((x) => x.id)).toEqual(['A', 'C', 'D']);
+    expect(S.visible.value.map((x) => x.letter)).toEqual(['A', 'C', 'D']);
   });
 
   it('graphs the halo measure too, under the selected track\'s lane', () => {
@@ -186,7 +187,7 @@ describe('tracks panel', () => {
     // The card says what the timeline graphs.
     expect(screen.getByRole('button', { name: /Timeline Speed and HDOP Change/ })).toBeTruthy();
     // No halo, no halo graph: the switch is off and can't be turned on.
-    act(() => { S.setMeasure('A', 'halo', 'off'); });
+    act(() => { S.setMeasure(idOf('A'), 'halo', 'off'); });
     expect(document.querySelector('.lane[data-role="halo"]')).toBeNull();
     expect(toggle().getAttribute('aria-checked')).toBe('false');
     expect((toggle() as HTMLButtonElement).disabled).toBe(true);
@@ -266,8 +267,8 @@ describe('tracks panel', () => {
 
   it('copies the color and halo measures to the other tracks, naming them on hover', () => {
     loadFixtures('central-park-loop.nmea', 'roosevelt-island-run.gpx');
-    S.setMeasure('A', 'color', 'ele');
-    S.setMeasure('A', 'halo', 'speed');
+    S.setMeasure(idOf('A'), 'color', 'ele');
+    S.setMeasure(idOf('A'), 'halo', 'speed');
     render(<App Map={NoMap} />);
     const apply = screen.getByRole('button', { name: 'Use on all tracks' });
     expect(apply.getAttribute('title')).toMatch(/Elevation.*Speed/);
@@ -275,8 +276,8 @@ describe('tracks panel', () => {
     expect(S.items.value[1].color).toBe('ele');
     expect(S.items.value[1].halo).toBe('speed');
     act(() => {
-      S.setMeasure('A', 'color', 'none');
-      S.setMeasure('A', 'halo', 'off');
+      S.setMeasure(idOf('A'), 'color', 'none');
+      S.setMeasure(idOf('A'), 'halo', 'off');
     });
     expect(apply.getAttribute('title')).toMatch(/one color.*no halo/);
   });
@@ -388,9 +389,9 @@ describe('tracks panel', () => {
     expect([hex, rgb]).toContain((card().querySelector('.tip-swatch') as HTMLElement).style.backgroundColor);
     expect(card().querySelector('.tip-halo')).toBeTruthy();
     // It follows the track's settings.
-    act(() => { S.setMeasure('A', 'color', 'ele'); });
+    act(() => { S.setMeasure(idOf('A'), 'color', 'ele'); });
     expect(drawn()).toEqual(['Elevation, shown as the line color', 'HDOP, shown as the halo']);
-    act(() => { S.setMeasure('A', 'color', 'none'); S.setMeasure('A', 'halo', 'off'); });
+    act(() => { S.setMeasure(idOf('A'), 'color', 'none'); S.setMeasure(idOf('A'), 'halo', 'off'); });
     expect(drawn()).toEqual([]);
     expect(card().querySelector('.tip-swatch, .tip-halo')).toBeNull();
   });
@@ -400,7 +401,7 @@ describe('tracks panel', () => {
     render(<App Map={NoMap} />);
     const trash = screen.getByRole('button', { name: 'Remove this track' });
     expect(trash.textContent).toBe('');
-    act(() => { S.openDetails('A'); });
+    act(() => { S.openDetails(idOf('A')); });
     expect(screen.queryByRole('button', { name: 'Remove this track' })).toBeNull();
     act(() => { S.page.value = { kind: 'tracks' }; });
     // The first click only asks; pressing elsewhere cancels.
@@ -411,7 +412,7 @@ describe('tracks panel', () => {
     // Asked again, a second click removes it.
     fireEvent.click(screen.getByRole('button', { name: 'Remove this track' }));
     fireEvent.click(screen.getByRole('button', { name: 'Remove?' }));
-    expect(S.items.value.map((x) => x.id)).toEqual(['B']);
+    expect(S.items.value.map((x) => x.letter)).toEqual(['B']);
   });
 
   it('stops asking "Remove?" after a few seconds, keeping the track', () => {
@@ -491,7 +492,7 @@ describe('tracks panel', () => {
   it('keeps "from its start" on the selected lane too, beside "log scale"', () => {
     // The ride and the run were recorded on different days, so both lanes line up at their starts.
     loadFixtures('central-park-loop.nmea', 'roosevelt-island-run.gpx');
-    S.select('B');
+    S.select(idOf('B'));
     render(<App Map={NoMap} />);
     const notes = (id: string) => [...document.querySelectorAll('.lane')].find((l) => l.querySelector('.badge')!.textContent === id)!.querySelectorAll('.lane-note');
     expect([...notes('B')].map((n) => n.textContent)).toEqual(['from its start, Jun 21', 'log scale']);
@@ -601,8 +602,8 @@ describe('tracks panel', () => {
     const gap = c.t.findIndex((t, i) => i > 0 && t - c.t[i - 1] > 30_000);
     S.cursorT.value = (c.t[gap - 1] + c.t[gap]) / 2;
     render(<App Map={NoMap} />);
-    expect(S.selected.value!.id).toBe('A');
-    expect(S.cursorItem.value!.id).toBe('B');
+    expect(S.selected.value!.letter).toBe('A');
+    expect(S.cursorItem.value!.letter).toBe('B');
     const head = document.querySelector('.tl-head')!;
     expect(head.querySelector('.badge')!.textContent).toBe('B');
     expect(head.querySelector('.tl-values')!.textContent).toContain('km/h');

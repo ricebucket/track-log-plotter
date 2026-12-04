@@ -12,6 +12,7 @@ import { buildScale, timeShares } from '../../src/color/scale';
 import * as S from '../../src/state/store';
 import type { LoadedTrack } from '../../src/model/types';
 import { load } from '../helpers/fixtures';
+import { idOf } from '../helpers/letters';
 
 const T0 = Date.UTC(2026, 5, 14, 13, 5, 0);
 const iso = (s: number) => new Date(T0 + s * 1000).toISOString().replace('.000Z', 'Z');
@@ -160,34 +161,34 @@ describe('a log without times', () => {
   it('has a fix card for a point picked on the map, which a moment on the timeline, another track, or the card closed, takes away', () => {
     S.addLoaded([opened(timed(0, 1, 2, 3), 'walk.gpx'), tr()]);
     const [a, b] = S.items.value;
-    S.seek('A', a.track.cols.t[1]);
-    S.select('B');
-    S.pickPoint('B', 2);
+    S.seek(idOf('A'), a.track.cols.t[1]);
+    S.select(idOf('B'));
+    S.pickPoint(idOf('B'), 2);
     // One card at a time: the cursor's moment goes.
     expect([S.cursorT.value, S.pickedFix.value]).toEqual([null, { item: b, i: 2 }]);
     // Hidden, the log has no card; shown again, it's back.
-    S.toggleVisible('B');
+    S.toggleVisible(idOf('B'));
     expect(S.pickedFix.value).toBeNull();
-    S.toggleVisible('B');
+    S.toggleVisible(idOf('B'));
     expect(S.pickedFix.value?.i).toBe(2);
     // A moment set on the timeline (here, by a click on a timed track) takes its place.
-    S.seek('A', a.track.cols.t[2]);
+    S.seek(idOf('A'), a.track.cols.t[2]);
     expect(S.pickedPoint.value).toBeNull();
     // As does another track selected (clicked, or its properties opened), the card closed, or the log removed: the
     // point doesn't come back with the log's selection.
-    S.pickPoint('B', 1);
-    S.select('A');
+    S.pickPoint(idOf('B'), 1);
+    S.select(idOf('A'));
     expect(S.pickedPoint.value).toBeNull();
-    S.select('B');
-    S.pickPoint('B', 1);
-    S.openDetails('A');
-    S.select('B');
+    S.select(idOf('B'));
+    S.pickPoint(idOf('B'), 1);
+    S.openDetails(idOf('A'));
+    S.select(idOf('B'));
     expect(S.pickedFix.value).toBeNull();
-    S.pickPoint('B', 1);
+    S.pickPoint(idOf('B'), 1);
     S.clearCursor();
     expect(S.pickedPoint.value).toBeNull();
-    S.pickPoint('B', 1);
-    S.remove('B');
+    S.pickPoint(idOf('B'), 1);
+    S.remove(idOf('B'));
     expect(S.pickedPoint.value).toBeNull();
   });
 });
@@ -218,8 +219,8 @@ describe('the messages for points left out', () => {
     const b = opened(gpx(pt(0, 0) + voidPt(1) + voidPt(2) + pt(3, 3)), 'b.gpx');
     S.addLoaded([a, b]);
     expect(S.dropNotices.value).toEqual([
-      { kind: 'void', files: [{ id: 'A', file: 'a.gpx', n: 1 }, { id: 'B', file: 'b.gpx', n: 2 }] },
-      { kind: 'badPosition', files: [{ id: 'A', file: 'a.gpx', n: 1 }] },
+      { kind: 'void', files: [{ id: idOf('A'), n: 1 }, { id: idOf('B'), n: 2 }] },
+      { kind: 'badPosition', files: [{ id: idOf('A'), n: 1 }] },
     ]);
   });
 
@@ -227,9 +228,9 @@ describe('the messages for points left out', () => {
     const a = opened(gpx(pt(0, 0) + voidPt(1) + offEarth(2) + pt(3, 3)), 'a.gpx');
     const b = opened(gpx(pt(0, 0) + voidPt(1) + pt(2, 2)), 'b.gpx');
     S.addLoaded([a, b]);
-    S.remove('A');
-    expect(S.dropNotices.value).toEqual([{ kind: 'void', files: [{ id: 'B', file: 'b.gpx', n: 1 }] }]);
-    S.remove('B');
+    S.remove(idOf('A'));
+    expect(S.dropNotices.value).toEqual([{ kind: 'void', files: [{ id: idOf('B'), n: 1 }] }]);
+    S.remove(idOf('B'));
     expect(S.dropNotices.value).toEqual([]);
   });
 

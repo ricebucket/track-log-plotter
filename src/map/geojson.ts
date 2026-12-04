@@ -93,7 +93,7 @@ export function buildMarks(items: TrackItem[], zoom: number, minPx = 24): FC<Poi
     const sizeM = Math.max(haversine(lat, w, lat, e), haversine(s, lon, n, lon));
     if (sizeM / metersPerPixel(lat, zoom) >= minPx) continue;
     const c = badgeColor(it);
-    out.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] }, properties: { id: it.id, c, icon: `tlp-mark-${FORMAT_SHAPE[it.track.format]}-${c.slice(1)}` } });
+    out.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] }, properties: { id: it.id, letter: it.letter, c, icon: `tlp-mark-${FORMAT_SHAPE[it.track.format]}-${c.slice(1)}` } });
   }
   return { type: 'FeatureCollection', features: out };
 }

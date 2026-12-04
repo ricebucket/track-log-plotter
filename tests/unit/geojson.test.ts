@@ -14,21 +14,22 @@ import { load } from '../helpers/fixtures';
 const a = load('central-park-loop.nmea');
 const b = load('central-park-loop-vendor.gpx');
 
-function ctx(tracks: LoadedTrack[], single: boolean): MapCtx {
+function ctx(tracks: LoadedTrack[], single: boolean, selectedId: string | null = null): MapCtx {
   return {
-    dark: false, single, selectedId: 'A',
+    dark: false, single, selectedId,
     scaleFor: (tr: LoadedTrack, key: MeasureKey) => buildScale(key, tracks, 1, key === 'hdop' && tr.derived.hdopRelative ? tr : undefined),
   };
 }
 
 describe('map features', () => {
   const { items } = addTracks([], [a, b]);
+  const [A, B] = items.map((x) => x.id);
 
   it('colors runs from each track\'s own range when several are shown', () => {
     const runs = buildRuns(items, ctx([a, b], false));
-    const colorsA = new Set(runs.features.filter((f) => f.properties.id === 'A').map((f) => f.properties.c));
+    const colorsA = new Set(runs.features.filter((f) => f.properties.id === A).map((f) => f.properties.c));
     for (const c of colorsA) expect([...FAMILIES[0].light5, UNKNOWN.light]).toContain(c);
-    const colorsB = new Set(runs.features.filter((f) => f.properties.id === 'B').map((f) => f.properties.c));
+    const colorsB = new Set(runs.features.filter((f) => f.properties.id === B).map((f) => f.properties.c));
     for (const c of colorsB) expect([...FAMILIES[1].light5, UNKNOWN.light]).toContain(c);
     // The map draws the selected track on top with layers of its own, so the lines carry no order.
     expect(runs.features.some((f) => 'z' in f.properties)).toBe(false);
@@ -49,18 +50,18 @@ describe('map features', () => {
 
   it('breaks lines at gaps and draws the gaps separately', () => {
     const gaps = buildGaps(items);
-    expect(gaps.features.filter((f) => f.properties.id === 'A')).toHaveLength(1);
+    expect(gaps.features.filter((f) => f.properties.id === A)).toHaveLength(1);
     expect(Number(gaps.features[0].properties.s)).toBeGreaterThan(40);
     const paths = buildPaths(items, ctx([a, b], false));
-    expect(paths.features.filter((f) => f.properties.id === 'A')).toHaveLength(2);
+    expect(paths.features.filter((f) => f.properties.id === A)).toHaveLength(2);
   });
 
   it('places fix glyphs, button presses and cursors', () => {
-    const c = ctx([a, b], false);
+    const c = ctx([a, b], false, A);
     expect(buildFixPoints(items, c).features.length).toBe(a.cols.n + b.cols.n);
     expect(buildFlags(items, c).features.map((f) => f.properties.label)).toEqual(['#1', '#2']);
-    const cur = buildCursors(items, { A: 0, B: 0 }, a.cols.t[100], c);
-    expect(cur.features.map((f) => f.properties.id)).toEqual(['A', 'B']);
+    const cur = buildCursors(items, { [A]: 0, [B]: 0 }, a.cols.t[100], c);
+    expect(cur.features.map((f) => f.properties.id)).toEqual([A, B]);
     // The selected track's dot sorts on top.
     expect(cur.features.map((f) => f.properties.z)).toEqual([2, 1]);
     expect(buildCursors(items, {}, null, c).features).toEqual([]);
@@ -169,7 +170,7 @@ describe('fitting part of the timeline', () => {
     expect(part[0]).toBeGreaterThanOrEqual(all[0]);
     expect(part[3]).toBeLessThanOrEqual(all[3]);
     // Offsets move a track along the timeline; nothing in range means nothing to fit.
-    expect(boundsIn(items, { A: 1e9 }, [c.t[0], c.t[200]])).toBeNull();
+    expect(boundsIn(items, { [items[0].id]: 1e9 }, [c.t[0], c.t[200]])).toBeNull();
   });
 });
 
@@ -178,7 +179,8 @@ describe('dots for tiny tracks', () => {
     const items = addTracks([], [load('central-park-loop.nmea'), load('roosevelt-island-run.gpx')]).items;
     expect(buildMarks(items, 14).features).toEqual([]);
     const far = buildMarks(items, 5).features;
-    expect(far.map((f) => f.properties.id)).toEqual(['A', 'B']);
+    // Each with its track's letter.
+    expect(far.map((f) => f.properties.letter)).toEqual(['A', 'B']);
     expect(far[0].properties.c).toBe(FAMILIES[items[0].fam % 3].badge);
     // Each dot takes its badge's shape: square for NMEA, circle for GPX.
     expect(far[0].properties.icon).toBe(`tlp-mark-square-${String(far[0].properties.c).slice(1)}`);
@@ -187,7 +189,7 @@ describe('dots for tiny tracks', () => {
     const box = items[0].track.derived.stats.bbox;
     expect(far[0].geometry.coordinates).toEqual([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]);
     items[1].vis = false;
-    expect(buildMarks(items, 5).features.map((f) => f.properties.id)).toEqual(['A']);
+    expect(buildMarks(items, 5).features.map((f) => f.properties.letter)).toEqual(['A']);
   });
 
   it('knows how many meters a pixel covers', () => {

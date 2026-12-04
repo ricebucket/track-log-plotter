@@ -10,6 +10,7 @@ import { PIECE } from '../../src/export/gpx';
 import type { LoadedTrack } from '../../src/model/types';
 import { load } from '../helpers/fixtures';
 import { loop } from '../helpers/walks';
+import { idOf } from '../helpers/letters';
 
 const NoMap = () => <div data-testid="map" />;
 const exportBtn = () => screen.getByRole('button', { name: 'Export' });
@@ -41,7 +42,7 @@ describe('the Export menu', () => {
   it('offers only KMZ for a GPX log, and names a renamed log\'s file after its file', () => {
     S.addLoaded([load('roosevelt-island-run.gpx')]);
     render(<App Map={NoMap} />);
-    act(() => S.renameTrack('A', 'Island run'));
+    act(() => S.renameTrack(idOf('A'), 'Island run'));
     fireEvent.click(exportBtn());
     const items = within(menu()!).getAllByRole('menuitem').map((x) => x.textContent!);
     expect(items).toContainEqual(expect.stringContaining('roosevelt-island-run converted.kmz'));

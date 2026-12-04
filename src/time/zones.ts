@@ -41,6 +41,15 @@ export function fmtDateClock(t: number, zone: ZoneSel, locale: string, seconds =
   return `${fmtShortDate(t, zone, locale)}${locale.startsWith('zh') ? ' ' : ', '}${fmtClock(t, zone, locale, seconds)}`;
 }
 
+/**
+ * A moment in full, its date too where the times around it span days, and its clock time alone. A place short of room
+ * shows the clock, and every other place keeps the full text: what one place leaves out, another still says.
+ */
+export function fmtMoment(t: number, zone: ZoneSel, locale: string, spansDays: boolean): { full: string; clock: string } {
+  const clock = fmtClock(t, zone, locale);
+  return { full: spansDays ? fmtDateClock(t, zone, locale) : clock, clock };
+}
+
 /** Whether two times fall on different calendar days in a zone. */
 export function differentDays(a: number, b: number, zone: ZoneSel): boolean {
   const f = dtf('en-CA', zone, { year: 'numeric', month: '2-digit', day: '2-digit' });

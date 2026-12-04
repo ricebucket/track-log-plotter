@@ -88,9 +88,9 @@ describe('translations', () => {
   it('describes reading problems in words that fit every format', () => {
     // A Columbus Fusion log can end mid-line too, and its lines have no checksums.
     const cut = { line: 9, chars: 12, kept: 8 };
-    const en = translate('en', 'problem.truncated.body', cut), zh = translate('zh', 'problem.truncated.body', cut);
-    for (const part of ['Line 9 ', '12 characters', '8 fixes']) expect(en).toContain(part);
-    expect(en).not.toMatch(/sentence|checksum/i);
+    const english = translate('en', 'problem.truncated.body', cut), zh = translate('zh', 'problem.truncated.body', cut);
+    for (const part of ['Line 9 ', '12 characters', '8 fixes']) expect(english).toContain(part);
+    expect(english).not.toMatch(/sentence|checksum/i);
     for (const part of ['第 9 行', '12 个字符', '8 个定位点']) expect(zh).toContain(part);
     expect(zh).not.toMatch(/语句|校验/);
     expect(translate('en', 'problem.badRows.title', { n: 1 })).toMatch(/^1 row\b/);
@@ -162,9 +162,9 @@ describe('translations', () => {
     const text = (lang: 'en' | 'zh', n: Note) => { S.lang.value = lang; return noteText(n); };
     const unit = (u: SpeedUnit, inferred: boolean, more: { unsure?: true; chosen?: true } = {}): Note => ({ kind: 'speedUnit', unit: u, inferred, ...more });
     // Four different sentences, each naming the unit it's about.
-    const en = [unit('knots', false), unit('kmh', true), unit('ms', true, { unsure: true }), unit('kmh', true, { chosen: true })].map((n) => text('en', n));
-    expect(new Set(en).size).toBe(4);
-    en.forEach((s, i) => expect(s).toContain(['knots', 'km/h', 'm/s', 'km/h'][i]));
+    const english = [unit('knots', false), unit('kmh', true), unit('ms', true, { unsure: true }), unit('kmh', true, { chosen: true })].map((n) => text('en', n));
+    expect(new Set(english).size).toBe(4);
+    english.forEach((s, i) => expect(s).toContain(['knots', 'km/h', 'm/s', 'km/h'][i]));
     const zh = [unit('knots', false), unit('kmh', true), unit('ms', true, { unsure: true }), unit('knots', true, { chosen: true })].map((n) => text('zh', n));
     expect(new Set(zh).size).toBe(4);
     zh.forEach((s, i) => expect(s).toContain(['节', 'km/h', 'm/s', '节'][i]));

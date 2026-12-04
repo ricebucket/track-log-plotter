@@ -15,7 +15,7 @@ import { fixAt, hasFixNear } from '../state/inspect';
 import { LEFT_OUT, LOG_COLORS, palette, UNKNOWN } from '../color/palettes';
 import { isCombined } from '../combine/combine';
 import { SourceBadge } from './Combined';
-import { differentDays, fmtClock, fmtDateClock, fmtShortDate, isMidnight, offsetLabel, offsetMinutes, zoneCity } from '../time/zones';
+import { differentDays, fmtClock, fmtMoment, fmtShortDate, isMidnight, offsetLabel, offsetMinutes, zoneCity } from '../time/zones';
 import { centerView, columns, graphRange, logColumns, MIN_ZOOM_MS, panView, playStep, skipGap, snapInto, snapTime, stepFix, tickStep, ticks, wheelZoom } from './timelineMath';
 import { labeled, measureName, valueText } from './labels';
 import { Badge } from './Badge';
@@ -172,7 +172,7 @@ function Lane({ item, t0, t1, tall, fromStart, narrow, labelW, cursor, dpr, halo
   const atT = S.trackTime(item.id, cursor);
   const at = laneValue && hasFixNear(item.track, atT) ? fixAt(item.track, atT) : null;
   return (
-    <div class={`lane${halo ? ' halo-lane' : ''}`} data-track={item.id} data-role={halo ? 'halo' : 'color'} style={{ height: `${h}px` }}>
+    <div class={`lane${halo ? ' halo-lane' : ''}`} data-track={item.id} data-letter={item.letter} data-role={halo ? 'halo' : 'color'} style={{ height: `${h}px` }}>
       <div class="lane-label" style={{ width: `${labelW - 10}px` }}>
         {halo ? <span class="badge-space" aria-hidden="true" /> : <Badge item={item} size="small" />}
         <span class="lane-text">
@@ -230,7 +230,7 @@ function LogLane({ item, k, t0, t1, narrow, labelW, dpr }: { item: TrackItem; k:
     for (let x = 0; x < W; x++) if (out[x]) g.fillRect(x, h / 2 - 0.9, 1.2, 1.8);
   }, [w, h, tr, k, t0, t1, offset, dpr]);
   return (
-    <div class="lane log-lane" data-track={item.id} data-log={name} style={{ height: `${h}px` }}>
+    <div class="lane log-lane" data-track={item.id} data-letter={item.letter} data-log={name} style={{ height: `${h}px` }}>
       <div class="lane-label" style={{ width: `${labelW - 10}px` }}>
         <span class="badge-space" aria-hidden="true" />
         {isCombined(tr) && <SourceBadge k={k} />}
@@ -571,12 +571,11 @@ export function Timeline() {
   });
   useEffect(() => setShortAt(0), [compact, cityShown, multiDay, zoomed, away, loc]);
   const tight = measured && room < TIGHT_ROOM;
-  // The time the readout shows, which the slider reads out too, and its zone's offset then:
-  // a track lined up at its start shows its own date, maybe in another season.
+  // The moment the readout shows, and its zone's offset then: a track lined up at its start shows its own date, maybe in
+  // another season. Worked out in full once: the short header shows its clock time alone, and the slider always says it
+  // all, its date too where the view spans days (a screen reader hears neither the ticks nor the header).
   const shownT = selFix ? selFix.t : cursor;
-  const timeText = (multiDay && !short ? fmtDateClock : fmtClock)(shownT, z, loc);
-  // The slider says the date whenever the view spans days: a screen reader hears neither the ticks nor the header.
-  const sliderText = multiDay ? fmtDateClock(shownT, z, loc) : timeText;
+  const moment = fmtMoment(shownT, z, loc, multiDay);
   // Each tick on a round time of the zone's clock at its own time, so a daylight-saving change in
   // view keeps them round. Worked out when the view changes, not on every move of the cursor.
   const tickMarks = useMemo(() => {
@@ -598,7 +597,7 @@ export function Timeline() {
         {/* Read out as it changes, but not during playback, when it changes all the time. */}
         {none ? <span class="muted tl-none" role="status">{t('timeline.noTrack')}</span> : (
           <>
-            <span class="tl-time mono" aria-live={playing ? 'off' : 'polite'}>{timeText}</span>
+            <span class="tl-time mono" aria-live={playing ? 'off' : 'polite'}>{short ? moment.clock : moment.full}</span>
             <span class="muted small tl-offset">{offsetLabel(shownT, z)}</span>
           </>
         )}
@@ -679,7 +678,7 @@ export function Timeline() {
         {band && <div class="tl-band" style={{ left: `${band[0]}px`, width: `${band[1] - band[0]}px` }} aria-hidden="true" />}
         {!none && (
           <input
-            class="sr-only" type="range" aria-label={t('timeline.scrub')} aria-valuetext={sliderText} min={t0} max={t1} step={step} value={cursor}
+            class="sr-only" type="range" aria-label={t('timeline.scrub')} aria-valuetext={moment.full} min={t0} max={t1} step={step} value={cursor}
             onInput={(e) => onScrubInput(Number((e.currentTarget as HTMLInputElement).value))}
             onKeyDown={onScrubKey}
           />

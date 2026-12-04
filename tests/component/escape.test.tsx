@@ -7,9 +7,10 @@ import { App } from '../../src/ui/App';
 import * as S from '../../src/state/store';
 import { hint } from '../../src/ui/Computed';
 import { load } from '../helpers/fixtures';
+import { idOf, lettersOf } from '../helpers/letters';
 
 const NoMap = () => <div data-testid="map" />;
-const rowBox = (id: string) => screen.getByRole('checkbox', { name: new RegExp(`^Select track ${id}:`) });
+const rowBox = (letter: string) => screen.getByRole('checkbox', { name: new RegExp(`^Select track ${letter}:`) });
 const escape = (el: Element | Document = document.activeElement ?? document.body) => fireEvent.keyDown(el, { key: 'Escape' });
 
 beforeEach(() => {
@@ -30,7 +31,7 @@ describe('Escape in select mode', () => {
     act(() => { S.zoneOpen.value = true; });
     escape(screen.getByRole('searchbox'));
     expect(S.zoneOpen.value).toBe(false);
-    expect([S.selecting.value, S.ticked.value]).toEqual([true, ['A']]);
+    expect([S.selecting.value, lettersOf(S.ticked.value)]).toEqual([true, ['A']]);
     escape();
     expect(S.selecting.value).toBe(false);
   });
@@ -52,7 +53,7 @@ describe('Escape in select mode', () => {
     expect(S.zoneOpen.value).toBe(true);
     escape(screen.getByRole('searchbox'));
     expect(S.zoneOpen.value).toBe(false);
-    expect([S.selecting.value, S.ticked.value]).toEqual([true, ['B']]);
+    expect([S.selecting.value, lettersOf(S.ticked.value)]).toEqual([true, ['B']]);
   });
 
   it('ends select mode when nothing is open on top', () => {
@@ -127,7 +128,7 @@ describe('Escape and the explanations', () => {
     render(<App Map={NoMap} />);
     fireEvent.click(screen.getByRole('button', { name: 'Select' }));
     // A calculator in the timeline's lane label (grade), still there in select mode.
-    act(() => { S.setMeasure('A', 'color', 'grade'); });
+    act(() => { S.setMeasure(idOf('A'), 'color', 'grade'); });
     fireEvent.mouseEnter(document.querySelector('.lane-label .computed-btn')!);
     expect(screen.getByRole('tooltip')).toBeTruthy();
     escape(document);

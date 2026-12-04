@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { App } from '../../src/ui/App';
 import * as S from '../../src/state/store';
 import { load, ROOT } from '../helpers/fixtures';
+import { idOf } from '../helpers/letters';
 
 const NoMap = () => <div data-testid="map" />;
 const css = readFileSync(join(ROOT, 'src', 'styles.css'), 'utf8');
@@ -26,7 +27,7 @@ describe('the properties page', () => {
     const file = 'roosevelt-island-morning-run-with-the-club-around-the-lighthouse-2026-06-14.gpx';
     S.addLoaded([{ ...load('roosevelt-island-run.gpx'), file }]);
     render(<App Map={NoMap} />);
-    act(() => S.openDetails('A'));
+    act(() => S.openDetails(idOf('A')));
     expect(document.querySelector('.details-name .track-name')!.textContent).toBe(file);
     const wrap = rule('.details-name .track-name, .details-name .track-sub, .details-logs .combo-file');
     expect(wrap).toContain('white-space: normal');

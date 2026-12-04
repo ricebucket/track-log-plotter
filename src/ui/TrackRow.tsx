@@ -32,9 +32,9 @@ export { badgeOf } from './Badge';
 export const TrackRow = memo(TrackRowView);
 
 function TrackRowView({ item }: { item: TrackItem }) {
-  // Whether this is the selected track, from the selected track's letter: a new trust share for the selected
+  // Whether this is the selected track, from the selected track's id: a new trust share for the selected
   // track doesn't redraw every row, and selecting another redraws just the two rows whose card opens or closes.
-  const sel = useComputed(() => S.selectedLetter.value === item.id).value;
+  const sel = useComputed(() => S.selectedTrackId.value === item.id).value;
   // A newly added track scrolls into view, so its open card isn't left below the fold.
   const row = useRef<HTMLDivElement>(null);
   const revealing = S.reveal.value === item.id;
@@ -100,7 +100,7 @@ function TrackRowView({ item }: { item: TrackItem }) {
   );
 
   return (
-    <div ref={row} class={`track-row${sel && !selecting ? ' is-selected' : ''}${item.vis ? '' : ' is-hidden'}${tick ? ' is-ticked' : ''}`} data-track={item.id}>
+    <div ref={row} class={`track-row${sel && !selecting ? ' is-selected' : ''}${item.vis ? '' : ' is-hidden'}${tick ? ' is-ticked' : ''}`} data-track={item.id} data-letter={item.letter}>
       <div class="track-row-head">
         {selecting ? (
           // The row itself is the checkbox for assistive tech; this box is what it looks like.
@@ -108,8 +108,8 @@ function TrackRowView({ item }: { item: TrackItem }) {
         ) : (
           <button
             type="button" class="icon-btn eye" aria-pressed={item.vis ? 'true' : 'false'}
-            aria-label={item.vis ? t('track.hide', { id: item.id }) : t('track.show', { id: item.id })}
-            title={item.vis ? t('track.hide', { id: item.id }) : t('track.show', { id: item.id })}
+            aria-label={item.vis ? t('track.hide', { letter: item.letter }) : t('track.show', { letter: item.letter })}
+            title={item.vis ? t('track.hide', { letter: item.letter }) : t('track.show', { letter: item.letter })}
             onClick={() => S.toggleVisible(item.id)}
           >
             {item.vis ? <IconEye /> : <IconEyeOff />}
@@ -119,7 +119,7 @@ function TrackRowView({ item }: { item: TrackItem }) {
         {editing ? <div class="track-main is-editing">{inner}</div> : (
           <button
             ref={main} type="button" class="track-main"
-            {...(selecting ? { role: 'checkbox', 'aria-checked': tick ? 'true' : 'false', 'aria-label': labeled(t('select.track', { id: item.id }), name) } : { 'aria-expanded': sel ? 'true' : 'false' })}
+            {...(selecting ? { role: 'checkbox', 'aria-checked': tick ? 'true' : 'false', 'aria-label': labeled(t('select.track', { letter: item.letter }), name) } : { 'aria-expanded': sel ? 'true' : 'false' })}
             {...(canRename ? { 'aria-keyshortcuts': 'F2' } : {})}
             onClick={(e) => {
               if (selecting) S.toggleTick(item.id);
@@ -169,7 +169,7 @@ function NameBox({ item, done }: { item: TrackItem; done: (refocus: boolean) => 
   return (
     <input
       ref={box} class="track-name-input" type="text" value={value} maxLength={200}
-      aria-label={t('track.rename', { id: item.id })} spellcheck={false} autoComplete="off" enterKeyHint="done"
+      aria-label={t('track.rename', { letter: item.letter })} spellcheck={false} autoComplete="off" enterKeyHint="done"
       onInput={(e) => { typed.current = e.currentTarget.value; setValue(typed.current); }}
       onKeyDown={(e) => {
         // Enter or Escape for an input method's word, not for the box. Safari ends a word with an

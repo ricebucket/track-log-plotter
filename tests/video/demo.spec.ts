@@ -403,7 +403,7 @@ for (const lang of ['en', 'zh'] as const) {
     };
     /** Takes the boxes down, kept ones too, before what they mark goes away. */
     const unmark = () => page.evaluate(() => { for (const box of document.querySelectorAll('.demo-box')) box.remove(); });
-    const row = (id: string) => page.locator(`.track-row[data-track="${id}"]`);
+    const row = (letter: string) => page.locator(`.track-row[data-letter="${letter}"]`);
     const lines = async () => Number((await page.locator('.map').getAttribute('data-lines')) ?? 0);
     /** A point over the timeline's first lane, at a share of its time span. */
     const lanePoint = async (share: number) => {

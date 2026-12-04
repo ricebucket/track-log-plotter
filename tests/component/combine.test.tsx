@@ -13,6 +13,7 @@ import { parseText } from '../../src/parse/index';
 import type { LoadedTrack } from '../../src/model/types';
 import { walk as walkLog } from '../helpers/walks';
 import { load } from '../helpers/fixtures';
+import { idOf, idsOf, lettersOf } from '../helpers/letters';
 
 const NoMap = () => <div data-testid="map" />;
 
@@ -28,12 +29,12 @@ function walk(file: string, eastM = 0, seconds = 300): LoadedTrack {
 
 const bar = () => screen.getByRole('toolbar', { name: 'Act on the selected tracks' });
 const combineBtn = () => within(bar()).getByRole('button', { name: 'Combine' });
-const rowBox = (id: string) => screen.getByRole('checkbox', { name: new RegExp(`^Select track ${id}:`) });
+const rowBox = (letter: string) => screen.getByRole('checkbox', { name: new RegExp(`^Select track ${letter}:`) });
 
-/** Loads the logs, enters select mode, ticks them in order. */
-function tick(...ids: string[]) {
+/** Enters select mode and ticks the tracks showing these letters, in order. */
+function tick(...letters: string[]) {
   fireEvent.click(screen.getByRole('button', { name: 'Select' }));
-  for (const id of ids) fireEvent.click(rowBox(id));
+  for (const letter of letters) fireEvent.click(rowBox(letter));
 }
 
 beforeEach(() => S.resetForTests());
@@ -66,7 +67,7 @@ describe('select mode', () => {
     const all = screen.getByRole('checkbox', { name: 'Select all' });
     expect(all.getAttribute('aria-checked')).toBe('false');
     fireEvent.click(all);
-    expect(S.ticked.value).toEqual(['A', 'B', 'C']);
+    expect(lettersOf(S.ticked.value)).toEqual(['A', 'B', 'C']);
     expect(all.getAttribute('aria-checked')).toBe('true');
     fireEvent.click(all);
     expect(S.ticked.value).toEqual([]);
@@ -83,7 +84,7 @@ describe('select mode', () => {
     fireEvent.click(within(bar()).getByRole('button', { name: 'Remove' }));
     expect(S.items.value).toHaveLength(3);
     fireEvent.click(within(bar()).getByRole('button', { name: 'Remove 2?' }));
-    expect(S.items.value.map((x) => x.id)).toEqual(['B']);
+    expect(S.items.value.map((x) => x.letter)).toEqual(['B']);
     expect(S.selecting.value).toBe(false);
   });
 
@@ -114,15 +115,15 @@ describe('combining', () => {
     tick('A', 'B');
     fireEvent.click(combineBtn());
     expect(S.selecting.value).toBe(false);
-    expect(S.items.value.map((x) => x.id)).toEqual(['A', 'B', 'D', 'C']);
+    expect(S.items.value.map((x) => x.letter)).toEqual(['A', 'B', 'D', 'C']);
     const c = S.items.value[2];
     expect(isCombined(c.track)).toBe(true);
     expect(c.track.file).toBe('A+B Combined Track');
-    expect(S.selected.value?.id).toBe('D');
+    expect(S.selected.value?.letter).toBe('D');
     expect([c.vis, S.items.value[0].vis, S.items.value[1].vis]).toEqual([true, false, false]);
     expect(c.logs).toEqual([true, true]);
     // Its row: a diamond badge, and the number of sources.
-    const row = document.querySelector('.track-row[data-track="D"]')!;
+    const row = document.querySelector('.track-row[data-letter="D"]')!;
     expect(row.querySelector('.track-sub')!.textContent).toMatch(/ · 2 sources$/);
     // Its card: each source numbered, with how much it counts and its typical error.
     const logs = within(row as HTMLElement).getByRole('region', { name: 'Sources' });
@@ -135,7 +136,7 @@ describe('combining', () => {
     fireEvent.click(rowBox('A'));
     fireEvent.click(rowBox('B'));
     fireEvent.click(combineBtn());
-    expect(S.items.value.find((x) => x.id === 'E')?.track.file).toBe('A+B Combined Track 2');
+    expect(S.items.value.find((x) => x.letter === 'E')?.track.file).toBe('A+B Combined Track 2');
   });
 
   it('refuses to combine a combined track again', () => {
@@ -156,7 +157,7 @@ describe('combining', () => {
     const toast = document.querySelector('.toast[data-combo="zone"]') as HTMLElement;
     expect(toast.textContent).toContain('stanford-drive-logger.csv');
     fireEvent.click(within(toast).getByRole('button', { name: 'Show properties' }));
-    expect(S.page.value).toEqual({ kind: 'details', id: 'B' });
+    expect(S.page.value).toEqual({ kind: 'details', id: idOf('B') });
     expect(S.selecting.value).toBe(false);
   });
 
@@ -184,16 +185,16 @@ describe('combining', () => {
     expect(within(document.querySelector('.toast[data-combo="zone"]') as HTMLElement).queryByRole('button', { name: 'Combine anyway' })).toBeNull();
     S.resetForTests();
     S.addLoaded([walkLog({ seed: 2, seconds: 600 }), { ...walkLog({ seed: 3, offsetM: 3, seconds: 600, shiftS: 500 }), clock: 'utc' as const }, walkLog({ seed: 4, offsetM: 5 })]);
-    act(() => { S.startSelect(); S.toggleTick('A'); S.toggleTick('B'); S.combineTicked(); });
-    expect(S.comboNotice.value).toMatchObject({ kind: 'zone', ids: ['A', 'B'] });
-    act(() => S.toggleTick('C'));
-    expect(S.comboNotice.value).toMatchObject({ kind: 'zone', id: 'B', ids: null });
+    act(() => { S.startSelect(); S.toggleTick(idOf('A')); S.toggleTick(idOf('B')); S.combineTicked(); });
+    expect(S.comboNotice.value).toMatchObject({ kind: 'zone', ids: idsOf('A', 'B') });
+    act(() => S.toggleTick(idOf('C')));
+    expect(S.comboNotice.value).toMatchObject({ kind: 'zone', id: idOf('B'), ids: null });
     // Select all changes the ticks too: the offer was kept, for the tracks ticked before.
-    act(() => { S.toggleTick('C'); S.combineTicked(); });
-    expect(S.comboNotice.value).toMatchObject({ kind: 'zone', ids: ['A', 'B'] });
+    act(() => { S.toggleTick(idOf('C')); S.combineTicked(); });
+    expect(S.comboNotice.value).toMatchObject({ kind: 'zone', ids: idsOf('A', 'B') });
     act(() => S.tickAll());
-    expect(S.ticked.value).toEqual(['A', 'B', 'C']);
-    expect(S.comboNotice.value).toMatchObject({ kind: 'zone', id: 'B', ids: null });
+    expect(lettersOf(S.ticked.value)).toEqual(['A', 'B', 'C']);
+    expect(S.comboNotice.value).toMatchObject({ kind: 'zone', id: idOf('B'), ids: null });
   });
 
   it("says a source's typical error is unknown on the card when it shares too little time with the others to measure", () => {
@@ -203,7 +204,7 @@ describe('combining', () => {
     tick('A', 'B');
     fireEvent.click(combineBtn());
     if (S.comboNotice.value?.kind === 'apart') act(() => { S.confirmApart(); });
-    const logs = within(document.querySelector('.track-row[data-track="C"]') as HTMLElement).getByRole('region', { name: 'Sources' });
+    const logs = within(document.querySelector('.track-row[data-letter="C"]') as HTMLElement).getByRole('region', { name: 'Sources' });
     expect(within(logs).getAllByRole('listitem').map((li) => li.querySelector('.combo-sub')!.textContent)).toEqual([
       expect.stringMatching(/^counts \d+% · typical error unknown$/), expect.stringMatching(/^counts \d+% · typical error unknown$/),
     ]);
@@ -212,16 +213,16 @@ describe('combining', () => {
   it('drops a notice naming a track that is removed: a track loaded later would take its letter', () => {
     // Of three, B and C are one recording. With C removed, the next file loaded became C, and the notice named it.
     S.addLoaded([walkLog({ seed: 9, offsetM: 3, seconds: 299 }), walkLog({ seed: 6 }), walkLog({ seed: 6, drop: [150] })]);
-    act(() => { S.startSelect(); S.toggleTick('A'); S.toggleTick('B'); S.toggleTick('C'); S.combineTicked(); });
-    expect(S.comboNotice.value).toMatchObject({ kind: 'duplicate', pair: ['B', 'C'] });
-    act(() => { S.endSelect(); S.remove('C'); });
+    act(() => { S.startSelect(); S.toggleTick(idOf('A')); S.toggleTick(idOf('B')); S.toggleTick(idOf('C')); S.combineTicked(); });
+    expect(S.comboNotice.value).toMatchObject({ kind: 'duplicate', pair: idsOf('B', 'C') });
+    act(() => { S.endSelect(); S.remove(idOf('C')); });
     expect(S.comboNotice.value).toBeNull();
     // Logs far apart, held back with "not the same trip?": the same once one of them goes.
     S.resetForTests();
     S.addLoaded([walkLog({ seed: 2 }), walkLog({ seed: 3, offsetM: 400, seconds: 299 })]);
-    act(() => { S.startSelect(); S.toggleTick('A'); S.toggleTick('B'); S.combineTicked(); });
-    expect(S.comboNotice.value).toMatchObject({ kind: 'apart', ids: ['A', 'B'] });
-    act(() => S.remove('B'));
+    act(() => { S.startSelect(); S.toggleTick(idOf('A')); S.toggleTick(idOf('B')); S.combineTicked(); });
+    expect(S.comboNotice.value).toMatchObject({ kind: 'apart', ids: idsOf('A', 'B') });
+    act(() => S.remove(idOf('B')));
     expect(S.comboNotice.value).toBeNull();
   });
 
@@ -245,8 +246,8 @@ describe('combining', () => {
     S.resetForTests();
     S.addLoaded([load('roosevelt-island-run.gpx'), load('roosevelt-island-run-cut.gpx')]);
     S.startSelect();
-    S.toggleTick('A');
-    S.toggleTick('B');
+    S.toggleTick(idOf('A'));
+    S.toggleTick(idOf('B'));
     S.combineTicked();
     expect(S.comboNotice.value?.kind).toBe('duplicate');
   });
@@ -270,14 +271,14 @@ describe('combining while three other tracks show', () => {
     S.addLoaded([walk('phone.gpx'), walk('watch.gpx', 3, 280), load('central-park-loop.nmea'), load('roosevelt-island-run.gpx'), load('lower-manhattan-walk.gpx')]);
     render(<App Map={NoMap} />);
     // A, B and C show at first: hide the two walks, show the others.
-    act(() => { S.toggleVisible('A'); S.toggleVisible('B'); S.toggleVisible('D'); S.toggleVisible('E'); });
-    expect(S.items.value.filter((x) => x.vis).map((x) => x.id)).toEqual(['C', 'D', 'E']);
+    act(() => { S.toggleVisible(idOf('A')); S.toggleVisible(idOf('B')); S.toggleVisible(idOf('D')); S.toggleVisible(idOf('E')); });
+    expect(S.items.value.filter((x) => x.vis).map((x) => x.letter)).toEqual(['C', 'D', 'E']);
     tick('A', 'B');
     fireEvent.click(combineBtn());
-    const f = S.items.value.find((x) => x.id === 'F')!;
-    expect([f.vis, S.selected.value?.id]).toEqual([false, 'F']);
-    expect(S.limitNotice.value).toBe('F');
-    expect(within(document.querySelector('.track-row[data-track="F"]') as HTMLElement).getByRole('status')).toBeTruthy();
+    const f = S.items.value.find((x) => x.letter === 'F')!;
+    expect([f.vis, S.selected.value?.letter]).toEqual([false, 'F']);
+    expect(S.limitNotice.value).toBe(idOf('F'));
+    expect(within(document.querySelector('.track-row[data-letter="F"]') as HTMLElement).getByRole('status')).toBeTruthy();
   });
 });
 
@@ -310,16 +311,16 @@ describe("the combined track's card", () => {
     render(<App Map={NoMap} />);
     tick('A', 'B');
     fireEvent.click(combineBtn());
-    return document.querySelector('.track-row[data-track="C"]') as HTMLElement;
+    return document.querySelector('.track-row[data-letter="C"]') as HTMLElement;
   }
-  const combo = () => S.items.value.find((x) => x.id === 'C')!.track as ComboTrack;
+  const combo = () => S.items.value.find((x) => x.letter === 'C')!.track as ComboTrack;
 
   it('numbers its sources, its sub-tracks, in the order they were combined: not the letters they had in the list', () => {
     S.addLoaded([load('roosevelt-island-run.gpx'), load('stanford-drive-car.nmea'), load('stanford-drive-phone.gpx')]);
     render(<App Map={NoMap} />);
     tick('B', 'C');
     fireEvent.click(combineBtn());
-    const row = document.querySelector('.track-row[data-track="D"]') as HTMLElement;
+    const row = document.querySelector('.track-row[data-letter="D"]') as HTMLElement;
     // The combined track's own name says which tracks of the list it was made from.
     expect(row.querySelector('.track-name')!.textContent).toBe('B+C Combined Track');
     // Its sources: 1 and 2, on round dots in the colors of their lines, not the list's lettered badges.
@@ -335,10 +336,10 @@ describe("the combined track's card", () => {
   it('hides and shows each source by its own eye', () => {
     const row = combinedCarAndPhone();
     fireEvent.click(within(row).getByRole('button', { name: 'Hide source 2' }));
-    expect(S.items.value.find((x) => x.id === 'C')!.logs).toEqual([true, false]);
+    expect(S.items.value.find((x) => x.letter === 'C')!.logs).toEqual([true, false]);
     expect(within(row).getAllByRole('listitem')[1].textContent).toContain('hidden');
     fireEvent.click(within(row).getByRole('button', { name: 'Show source 2' }));
-    expect(S.items.value.find((x) => x.id === 'C')!.logs).toEqual([true, true]);
+    expect(S.items.value.find((x) => x.letter === 'C')!.logs).toEqual([true, true]);
   });
 
   it('opens the trust shape from the Trust line, moves the handle by keyboard, and goes back to equal from the center', () => {
@@ -400,8 +401,8 @@ describe("the combined track's card", () => {
   it('works out a new version per animation frame while the handle is dragged', async () => {
     combinedCarAndPhone();
     const before = combo();
-    S.setTrust('C', [0.3, 0.7]);
-    S.setTrust('C', [0.2, 0.8]);
+    S.setTrust(idOf('C'), [0.3, 0.7]);
+    S.setTrust(idOf('C'), [0.2, 0.8]);
     expect(combo()).toBe(before);
     await act(() => new Promise((r) => requestAnimationFrame(() => r(undefined))));
     expect(combo().combo.sources.map((s) => s.trust)).toEqual([0.2, 0.8]);
@@ -428,7 +429,7 @@ describe("the combined track's card", () => {
     fireEvent.click(combineBtn());
     // The shift is found and applied, but said in tenths it's none.
     expect(combo().combo.sources[1].clockS).toBeGreaterThan(0.01);
-    const row = document.querySelector('.track-row[data-track="C"]') as HTMLElement;
+    const row = document.querySelector('.track-row[data-letter="C"]') as HTMLElement;
     fireEvent.click(within(row).getByRole('button', { name: /^Properties/ }));
     expect(screen.getByText(/agrees/)).toBeTruthy();
   });
@@ -439,7 +440,7 @@ describe("the combined track's card", () => {
     render(<App Map={NoMap} />);
     tick('A', 'B');
     fireEvent.click(combineBtn());
-    const row = document.querySelector('.track-row[data-track="C"]') as HTMLElement;
+    const row = document.querySelector('.track-row[data-letter="C"]') as HTMLElement;
     fireEvent.click(within(row).getByRole('button', { name: /^Properties/ }));
     expect(screen.getByText(/couldn't be lined up/)).toBeTruthy();
   });

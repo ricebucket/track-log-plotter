@@ -13,7 +13,7 @@ export function Badge({ item, size }: { item: TrackItem; size?: 'small' | 'tiny'
   const f = item.track.format;
   return (
     <span class={`badge ${FORMAT_SHAPE[f]}${size ? ` ${size}` : ''}`} style={{ background: badgeOf(item) }} title={formatName(f)}>
-      {item.id}
+      {item.letter}
     </span>
   );
 }

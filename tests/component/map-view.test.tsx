@@ -17,6 +17,7 @@ import { NARROW } from '../../src/ui/hooks';
 import { parseText } from '../../src/parse/index';
 import type { LoadedTrack } from '../../src/model/types';
 import { load, ROOT } from '../helpers/fixtures';
+import { idOf, idsOf, letterOf } from '../helpers/letters';
 
 type Feature = { properties: Record<string, unknown> };
 type Layer = { id: string; type: string; source?: string; minzoom?: number; layout: Record<string, unknown> };
@@ -129,7 +130,8 @@ const BASE = [
 
 /** Runs the animation frames asked for: happy-dom runs them on setImmediate, so one tick does. */
 const frame = () => act(() => new Promise<void>((r) => setImmediate(r)));
-const f = (id: string): Feature => ({ properties: { id } });
+/** A feature of the track that shows this letter. */
+const f = (letter: string): Feature => ({ properties: { id: idOf(letter) } });
 const at = (tr: LoadedTrack, i: number) => ({ point: { x: 300, y: 300 }, lngLat: { lat: tr.cols.lat[i], lng: tr.cols.lon[i] } });
 
 /** Shows the map, and loads its style. */
@@ -166,28 +168,28 @@ afterEach(() => vi.restoreAllMocks());
 describe('picking a track on the map', () => {
   // Both tracks pass under the pointer. In the layers all tracks share, B is drawn after A, so on top
   // of it; the selected track, A, is drawn once more above them all, in layers of its own.
-  const overlap = { 'tlp-casing': [f('B'), f('A')], 'tlp-line': [f('B'), f('A')], 'tlp-casing-sel': [f('A')], 'tlp-line-sel': [f('A')] };
+  const overlap = () => ({ 'tlp-casing': [f('B'), f('A')], 'tlp-line': [f('B'), f('A')], 'tlp-casing-sel': [f('A')], 'tlp-line-sel': [f('A')] });
 
   it('picks the selected track where tracks overlap, as it is drawn on top', async () => {
     S.addLoaded([load('central-park-loop.nmea'), load('central-park-loop-vendor.gpx')]);
-    S.select('A');
+    S.select(idOf('A'));
     const map = await mount();
     const a = S.items.value[0].track;
-    map.under = overlap;
+    map.under = overlap();
     act(() => map.fire('click', at(a, 300)));
-    expect(S.selected.value!.id).toBe('A');
+    expect(S.selected.value!.letter).toBe('A');
     expect(S.cursorT.value).toBe(a.cols.t[300]);
   });
 
   it('starts a drag along the selected track where tracks overlap', async () => {
     S.addLoaded([load('central-park-loop.nmea'), load('central-park-loop-vendor.gpx')]);
-    S.select('A');
+    S.select(idOf('A'));
     const map = await mount();
     const a = S.items.value[0].track;
-    map.under = overlap;
+    map.under = overlap();
     act(() => map.fire('mousedown', { ...at(a, 500), originalEvent: { button: 0 }, preventDefault: () => {} }));
     expect(S.scrubbing.value).toBe(true);
-    expect(S.selected.value!.id).toBe('A');
+    expect(S.selected.value!.letter).toBe('A');
     // The cursor follows on the next frame.
     await frame();
     expect(S.cursorT.value).toBe(a.cols.t[500]);
@@ -202,9 +204,9 @@ describe('picking a track on the map', () => {
     map.under = { 'tlp-line': [f('A')] };
     move();
     expect(map.canvas.style.cursor).toBe('pointer');
-    map.under = { 'tlp-line': [f('A')], 'tlp-mark': [f('B')] };
+    map.under = { 'tlp-line': [f('A')], 'tlp-mark': [f('A')] };
     move();
-    map.under = { 'tlp-mark': [f('B')] };
+    map.under = { 'tlp-mark': [f('A')] };
     const q = map.queries;
     move();
     expect(map.canvas.style.cursor).toBe('pointer');
@@ -252,13 +254,13 @@ describe('cursor dots on the map', () => {
     expect(sends('tlp-cursors')).toBe(dots + 5);
     expect(sends('tlp-log-cursors')).toBe(1);
     // Combined, with both logs shown: their dots follow the cursor.
-    act(() => { S.ticked.value = ['A', 'B']; S.combineTicked(); });
-    expect(S.visible.value.map((x) => x.id)).toEqual(['C']);
+    act(() => { S.ticked.value = idsOf('A', 'B'); S.combineTicked(); });
+    expect(S.visible.value.map((x) => x.letter)).toEqual(['C']);
     const logs = sends('tlp-log-cursors');
     for (let k = 1; k <= 5; k++) act(() => { S.cursorT.value = c.t[150 + k]; });
     expect(sends('tlp-log-cursors')).toBe(logs + 5);
     // Both logs hidden: cleared once more, then left alone.
-    act(() => { S.toggleLog('C', 0); S.toggleLog('C', 1); });
+    act(() => { S.toggleLog(idOf('C'), 0); S.toggleLog(idOf('C'), 1); });
     const off = sends('tlp-log-cursors');
     expect(map.data['tlp-log-cursors'][off - 1]).toEqual({ type: 'FeatureCollection', features: [] });
     for (let k = 1; k <= 5; k++) act(() => { S.cursorT.value = c.t[200 + k]; });
@@ -267,12 +269,25 @@ describe('cursor dots on the map', () => {
 });
 
 describe('fitting the tracks and naming the map', () => {
-  it('fits a file read before the map had loaded: it asked for the fit before the map existed', async () => {
+  it('fits files read before the map had loaded, and one read while a new basemap loads, once a style is up', async () => {
     // MapLibre loads after the first render: a file read before then counted as fitted, and the map stayed where it was.
     S.addLoaded([load('central-park-loop.nmea')]);
+    S.addLoaded([load('roosevelt-island-run.gpx')]);
     const map = await mount();
-    act(() => map.fire('idle'));
+    await frame();
+    await frame();
+    // One fit for both, and nothing more owed.
     expect(map.fits).toHaveLength(1);
+    expect(S.fitOwed.value).toBe(false);
+    act(() => { S.basemap.value = 'dark'; });
+    act(() => S.addLoaded([load('lower-manhattan-walk.gpx')]));
+    await frame();
+    await frame();
+    expect(map.fits).toHaveLength(1);
+    act(() => map.loadStyle(BASE));
+    await frame();
+    await frame();
+    expect(map.fits).toHaveLength(2);
   });
 
   it("names the map for screen readers in the app's language, and again when it changes", async () => {
@@ -504,24 +519,24 @@ describe('raw data on the map', () => {
     if (!r.ok) throw new Error(r.error);
     return r.track;
   }
-  const under = { 'tlp-casing': [f('A')], 'tlp-line': [f('A')], 'tlp-casing-sel': [f('A')], 'tlp-line-sel': [f('A')] };
+  const under = () => ({ 'tlp-casing': [f('A')], 'tlp-line': [f('A')], 'tlp-casing-sel': [f('A')], 'tlp-line-sel': [f('A')] });
 
-  /** The cursor dots last sent to the map: each one's track and fix. */
+  /** The cursor dots last sent to the map: each one's track (its letter) and fix. */
   const dots = (map: InstanceType<typeof FakeMap>) =>
-    (map.data['tlp-cursors'].at(-1) as { features: { properties: { id: string; i: number } }[] }).features.map((x) => [x.properties.id, x.properties.i]);
+    (map.data['tlp-cursors'].at(-1) as { features: { properties: { id: string; i: number } }[] }).features.map((x) => [letterOf(x.properties.id), x.properties.i]);
 
   it('opens the fix card at the point of a log without times nearest a click, in place of the cursor, and moves it along the line as the pointer drags', async () => {
     S.addLoaded([walk('a.gpx', 0, 60), timedAt('route.gpx', null, null, null, null)]);
-    S.select('A');
+    S.select(idOf('A'));
     const map = await mount();
     act(() => { S.cursorT.value = S.items.value[0].track.cols.t[30]; });
     map.under = { 'tlp-casing': [f('B')], 'tlp-line': [f('B')] };
     const b = S.items.value[1].track;
     const project = vi.spyOn(map, 'project');
     act(() => map.fire('click', at(b, 2)));
-    expect(S.selected.value!.id).toBe('B');
+    expect(S.selected.value!.letter).toBe('B');
     // No moment for the cursor (it would be NaN): the card goes by the point, whose dot is the only one on the map.
-    expect([S.cursorT.value, S.pickedPoint.value]).toEqual([null, { id: 'B', i: 2 }]);
+    expect([S.cursorT.value, S.pickedPoint.value]).toEqual([null, { id: idOf('B'), i: 2 }]);
     expect(project).toHaveBeenLastCalledWith([b.cols.lon[2], b.cols.lat[2]]);
     expect(tipXY.value).toEqual({ x: 300, y: 300 });
     expect(dots(map)).toEqual([['B', 2]]);
@@ -530,10 +545,10 @@ describe('raw data on the map', () => {
     act(() => map.fire('mousedown', { ...at(b, 1), originalEvent: { button: 0 }, preventDefault: () => { held = true; } }));
     expect([S.scrubbing.value, held]).toEqual([true, true]);
     await frame();
-    expect(S.pickedPoint.value).toEqual({ id: 'B', i: 1 });
+    expect(S.pickedPoint.value).toEqual({ id: idOf('B'), i: 1 });
     act(() => map.fire('mousemove', at(b, 3)));
     await frame();
-    expect(S.pickedPoint.value).toEqual({ id: 'B', i: 3 });
+    expect(S.pickedPoint.value).toEqual({ id: idOf('B'), i: 3 });
     expect(dots(map)).toEqual([['B', 3]]);
     act(() => { window.dispatchEvent(new MouseEvent('mouseup')); });
     expect(S.scrubbing.value).toBe(false);
@@ -550,10 +565,10 @@ describe('raw data on the map', () => {
     const [a, b] = S.items.value.map((x) => x.track);
     map.under = { 'tlp-casing': [f('B')], 'tlp-line': [f('B')] };
     act(() => map.fire('click', at(b, 2)));
-    expect(S.pickedPoint.value).toEqual({ id: 'B', i: 2 });
+    expect(S.pickedPoint.value).toEqual({ id: idOf('B'), i: 2 });
     map.under = { 'tlp-casing': [f('A')], 'tlp-line': [f('A')] };
     act(() => map.fire('click', at(a, 40)));
-    expect([S.selected.value!.id, S.cursorT.value, S.pickedPoint.value]).toEqual(['A', a.cols.t[40], null]);
+    expect([S.selected.value!.letter, S.cursorT.value, S.pickedPoint.value]).toEqual(['A', a.cols.t[40], null]);
     expect(dots(map)).toEqual([['A', 40]]);
   });
 
@@ -563,12 +578,12 @@ describe('raw data on the map', () => {
       addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
     }) as unknown as MediaQueryList);
     S.addLoaded([walk('a.gpx', 0, 60), timedAt('route.gpx', null, null, null, null)]);
-    S.select('A');
+    S.select(idOf('A'));
     const map = await mount();
     map.under = { 'tlp-casing': [f('B')], 'tlp-line': [f('B')] };
     const b = S.items.value[1].track;
     act(() => map.fire('click', at(b, 2)));
-    expect([S.selected.value!.id, S.cursorT.value, S.pickedPoint.value]).toEqual(['B', null, null]);
+    expect([S.selected.value!.letter, S.cursorT.value, S.pickedPoint.value]).toEqual(['B', null, null]);
     let held = false;
     act(() => map.fire('mousedown', { ...at(b, 1), originalEvent: { button: 0 }, preventDefault: () => { held = true; } }));
     expect([S.scrubbing.value, held]).toEqual([false, false]);
@@ -580,7 +595,7 @@ describe('raw data on the map', () => {
     const s = [...Array.from({ length: 10 }, (_, k) => k), 30, ...Array.from({ length: 20 }, (_, k) => 10 + k)];
     S.addLoaded([timedAt('a.gpx', ...s)]);
     const map = await mount();
-    map.under = under;
+    map.under = under();
     const project = vi.spyOn(map, 'project');
     const a = S.items.value[0].track;
     act(() => { S.cursorT.value = a.cols.t[10]; });
@@ -589,16 +604,16 @@ describe('raw data on the map', () => {
 });
 
 describe('the order tracks are drawn in', () => {
-  /** The ids of the tracks in a source's last data, in the order the map draws them (the last on top). */
+  /** The letters of the tracks in a source's last data, in the order the map draws them (the last on top). */
   const drawn = (map: InstanceType<typeof FakeMap>, id: string) =>
-    [...new Set((map.data[id].at(-1) as { features: { properties: { id: string } }[] }).features.map((x) => x.properties.id))];
+    [...new Set((map.data[id].at(-1) as { features: { properties: { id: string } }[] }).features.map((x) => letterOf(x.properties.id)))];
 
   it('puts the top row of the list on top: the tracks go to the map from the bottom row up', async () => {
     S.addLoaded([walk('a.gpx'), walk('b.gpx', 30), walk('c.gpx', 60)]);
     const map = await mount();
     for (const id of ['tlp-runs', 'tlp-paths']) expect(drawn(map, id), id).toEqual(['C', 'B', 'A']);
     // Moved to the top, a track is drawn last.
-    act(() => S.moveTrack('C', 0));
+    act(() => S.moveTrack(idOf('C'), 0));
     for (const id of ['tlp-runs', 'tlp-paths']) expect(drawn(map, id), id).toEqual(['B', 'A', 'C']);
   });
 });

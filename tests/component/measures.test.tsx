@@ -9,6 +9,7 @@ import { tipXY } from '../../src/map/bridge';
 import { parseText } from '../../src/parse/index';
 import type { LoadedTrack } from '../../src/model/types';
 import { load } from '../helpers/fixtures';
+import { idOf } from '../helpers/letters';
 
 const NoMap = () => <div data-testid="map" />;
 const T0 = Date.UTC(2026, 5, 14, 13, 5, 0);
@@ -31,7 +32,7 @@ describe('heart rate, steps and the estimated accuracies', () => {
   it('are offered for the color and the halo, the accuracies beside HDOP, heart rate and steps last', () => {
     S.addLoaded([walk()]);
     render(<App Map={NoMap} />);
-    act(() => { S.picker.value = { id: 'A' }; });
+    act(() => { S.picker.value = { id: idOf('A') }; });
     const names = [...document.querySelectorAll('.settings-sheet .opt-name')].map((x) => x.textContent);
     const hdop = names.indexOf('HDOP');
     expect(hdop).toBeGreaterThanOrEqual(0);
@@ -55,9 +56,9 @@ describe('heart rate, steps and the estimated accuracies', () => {
     S.addLoaded([walk(), load('central-park-loop.nmea')]);
     render(<App Map={NoMap} />);
     const chips = () => Object.fromEntries([...document.querySelectorAll('.chips .chip')].map((c) => [c.textContent!.replace(/^[✓–]|(not )?in this file$/g, ''), c.classList.contains('is-on')]));
-    act(() => S.openDetails('A'));
+    act(() => S.openDetails(idOf('A')));
     expect(chips()).toMatchObject({ 'Heart rate': true, Steps: true, 'Horizontal accuracy': true, 'Vertical accuracy': true });
-    act(() => S.openDetails('B'));
+    act(() => S.openDetails(idOf('B')));
     expect(chips()).toMatchObject({ 'Heart rate': false, Steps: false, 'Horizontal accuracy': false, 'Vertical accuracy': false });
   });
 });
