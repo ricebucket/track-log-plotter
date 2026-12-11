@@ -54,10 +54,6 @@ export const IconClock = ({ size = 16 }: P) => svg(size, [<circle key="a" cx="9"
 /** A magnifier with a minus (zoom back out). */
 export const IconZoomReset = ({ size = 16 }: P) => svg(size, [<circle key="a" cx="8" cy="8" r="5" />, <path key="b" d="M5.8 8h4.4M11.7 11.7L15 15" />], 1.8);
 export const IconFit = ({ size = 18 }: P) => svg(size, <path d="M3 7V3h4M11 3h4v4M15 11v4h-4M7 15H3v-4" />, 1.8);
-/** A compass needle: the red half points north. */
-export const IconCompass = ({ size = 20 }: P) => (
-  <svg width={size} height={size} viewBox="0 0 18 18" aria-hidden="true" focusable="false"><path d="M9 1.5l3.2 7.5H5.8z" fill="#d03b3b" /><path d="M9 16.5L5.8 9h6.4z" fill="currentColor" fill-opacity="0.4" /></svg>
-);
 export const IconFlag = ({ size = 12 }: P) => (
   <svg width={size} height={size} viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 9.5V1h5.5L6.5 3l1 2H2" fill="currentColor" /></svg>
 );

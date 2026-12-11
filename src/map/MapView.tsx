@@ -158,6 +158,9 @@ function start(ml: MapLibre, container: HTMLDivElement): () => void {
       center: [-73.9655, 40.7705],
       zoom: 12,
       attributionControl: false,
+      // North stays up: nothing on the screen would say that the map is turned, or turn it back. This is the mouse's way
+      // to turn it (a drag with the right button, or with Ctrl); those by touch and by key are switched off below.
+      dragRotate: false,
       maxPitch: 0,
       locale: { 'Map.Title': S.t('map.label') },
       localIdeographFontFamily: "'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Noto Sans SC', sans-serif",
@@ -166,6 +169,9 @@ function start(ml: MapLibre, container: HTMLDivElement): () => void {
     mapFailed.value = true;
     return () => {};
   }
+  // Two fingers still zoom the map and the arrow keys still move it: a twist, or Shift and an arrow, no longer turns it.
+  map.touchZoomRotate.disableRotation();
+  map.keyboard.disableRotation();
   // Becomes true each time a style (and our layers) is ready; effects wait for it.
   const ready = signal(false);
   const zoomedIn = signal(false);
@@ -253,7 +259,6 @@ function start(ml: MapLibre, container: HTMLDivElement): () => void {
   };
   mapApi.zoomIn = () => map.zoomIn();
   mapApi.zoomOut = () => map.zoomOut();
-  mapApi.north = () => map.resetNorthPitch();
   mapApi.fit = fit;
 
   /** Sends data to a source only when its key changed since the last send. */
@@ -317,7 +322,7 @@ function start(ml: MapLibre, container: HTMLDivElement): () => void {
   map.on('moveend', () => {
     countStale = true;
     const c = map.getCenter();
-    S.mapView.value = { lat: c.lat, lon: c.lng, zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() };
+    S.mapView.value = { lat: c.lat, lon: c.lng, zoom: map.getZoom() };
   });
   // A tile that failed to load (its error names its source) is no news: the map keeps going. Any other
   // error is logged, once. Before the style has loaded, an error means it won't: the map falls back.

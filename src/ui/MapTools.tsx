@@ -8,7 +8,7 @@ import { mapApi } from '../map/bridge';
 import { fmtNum } from '../format';
 import { useDismiss } from './hooks';
 import { scaleBar } from './scaleBar';
-import { IconCheck, IconClose, IconCompass, IconFit, IconGear, IconWarn, IconZoomIn, IconZoomOut } from './icons';
+import { IconCheck, IconClose, IconFit, IconGear, IconWarn, IconZoomIn, IconZoomOut } from './icons';
 
 function Thumb({ id, size = 64 }: { id: BasemapId; size?: number }) {
   const c = BASEMAPS[id].thumb;
@@ -114,10 +114,6 @@ function BasemapNotice() {
 export function MapTools() {
   const id = S.basemap.value;
   const btn = useRef<HTMLButtonElement>(null);
-  // The compass shows only once the map is turned or tilted (right-drag or a
-  // two-finger twist). Its needle points north; pressing it turns the map back.
-  const v = S.mapView.value;
-  const turned = Math.abs(v.bearing) > 0.5 || v.pitch > 0.5;
   // Fit lives in the timeline's header; while the timeline is minimized it shows here instead.
   const fitHere = S.items.value.length > 0 && S.timelineMin.value;
   return (
@@ -129,15 +125,10 @@ export function MapTools() {
           <span class="bm-button-text"><span class="eyebrow">{t('basemap.title')}</span><span class="bm-current">{t(`basemap.${id}`)}</span></span>
           <span class="bm-opts"><IconGear size={21} /><span class="sr-only">{t('options.title')}</span></span>
         </button>
-        <div class={`zoom-stack${turned ? ' has-compass' : ''}${fitHere ? ' has-fit' : ''}`}>
+        <div class={`zoom-stack${fitHere ? ' has-fit' : ''}`}>
           <button type="button" class="zoom-btn" aria-label={t('map.zoomIn')} title={t('map.zoomIn')} onClick={() => mapApi.zoomIn()}><IconZoomIn /></button>
           <button type="button" class="zoom-btn" aria-label={t('map.zoomOut')} title={t('map.zoomOut')} onClick={() => mapApi.zoomOut()}><IconZoomOut /></button>
           {fitHere && <button type="button" aria-label={t('map.fit')} title={t('map.fit')} onClick={() => mapApi.fit()}><IconFit /></button>}
-          {turned && (
-            <button type="button" class="compass" aria-label={t('map.north')} title={t('map.north')} onClick={() => mapApi.north()}>
-              <span style={{ transform: `rotate(${-v.bearing}deg)` }}><IconCompass /></span>
-            </button>
-          )}
         </div>
         {S.basemapOpen.value && <OptionsMenu trigger={btn} />}
       </div>

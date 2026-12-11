@@ -65,8 +65,8 @@ const { FakeMap } = vi.hoisted(() => {
     addImage(id: string) { this.images.add(id); }
     getZoom() { return 15; }
     getCenter() { return { lat: 40.7812, lng: -73.9665 }; }
-    getBearing() { return 0; }
-    getPitch() { return 0; }
+    touchZoomRotate = { disableRotation() {} };
+    keyboard = { disableRotation() {} };
     padding = { top: 0, right: 0, bottom: 0, left: 0 };
     getPadding() { return this.padding; }
     setPadding(p: { top: number; right: number; bottom: number; left: number }) { this.padding = p; }
@@ -77,7 +77,6 @@ const { FakeMap } = vi.hoisted(() => {
     fitBounds(...a: unknown[]) { this.fits.push(a); }
     zoomIn() {}
     zoomOut() {}
-    resetNorthPitch() {}
     resize() {}
     remove() {}
     on(type: string, a: unknown, b?: unknown) {
@@ -464,8 +463,8 @@ describe("when the basemap's style can't load", () => {
     const placing = rules.filter((r) => r.sel.some((s) => /(^|\s)\.toasts$/.test(s) && !/~\s*\.toasts$/.test(s)) && /\b(position|top|left):/.test(r.body));
     expect(placing.length).toBeGreaterThan(0);
     for (const r of placing) expect(r.sel.some((s) => /(^|\s)\.map-notices$/.test(s)), r.sel.join(', ')).toBe(true);
-    // Below Fit and the compass too, when the buttons' column has them.
-    for (const button of ['has-fit', 'has-compass']) expect(css).toMatch(new RegExp(`\\.${button}[^{]*~ \\.map-notices[^{]*\\{[^}]*--tools-h`));
+    // Below Fit too, when the buttons' column has it.
+    expect(css).toMatch(/\.has-fit[^{]*~ \.map-notices[^{]*\{[^}]*--tools-h/);
     // The other notices go below it.
     expect(css).toMatch(/\.map-notices ~ \.toasts\s*\{[^}]*top:/);
   });

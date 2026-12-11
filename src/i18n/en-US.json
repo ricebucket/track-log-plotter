@@ -217,7 +217,6 @@
   "map.zoomIn": "Zoom in",
   "map.zoomOut": "Zoom out",
   "map.fit": "Fit the tracks",
-  "map.north": "Turn the map north up",
 
   "inspect.ellipsoid": "Above ellipsoid",
   "inspect.course": "Course",

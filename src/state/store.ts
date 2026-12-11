@@ -349,7 +349,7 @@ export function dismissCombo() {
  */
 export const fitOwed = signal(false);
 /** The map's current view, for the Google Maps link. */
-export const mapView = signal({ lat: 40.7705, lon: -73.9655, zoom: 13, bearing: 0, pitch: 0 });
+export const mapView = signal({ lat: 40.7705, lon: -73.9655, zoom: 13 });
 
 // ---------- actions ----------
 

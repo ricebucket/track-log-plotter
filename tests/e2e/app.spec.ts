@@ -534,28 +534,33 @@ test('opens the Options menu above the fix card', async ({ page }) => {
   expect(onTop).toBe(true);
 });
 
-test('shows the compass only while the map is turned', async ({ page }) => {
-  await open(page, 'central-park-loop.nmea');
-  await mapSettled(page);
-  const compass = page.getByRole('button', { name: 'Turn the map north up' });
-  await expect(compass).toHaveCount(0);
-  // Right-drag turns the map.
-  const vp = page.viewportSize()!;
-  await page.mouse.move(vp.width * 0.7, vp.height * 0.35);
-  await page.mouse.down({ button: 'right' });
-  await page.mouse.move(vp.width * 0.7 + 160, vp.height * 0.35 + 40, { steps: 12 });
-  await page.mouse.up({ button: 'right' });
-  await expect(compass).toBeVisible();
-  await compass.click();
-  await expect(compass).toHaveCount(0, { timeout: 5_000 });
-});
-
 /** Where the fix card's fix is on screen, and the time it shows. */
 async function cardFix(page: import('@playwright/test').Page) {
   const card = page.locator('.tooltip');
   await expect(card).toBeVisible();
   return { x: Number(await card.getAttribute('data-x')), y: Number(await card.getAttribute('data-y')), time: await card.locator('.tip-time').textContent() };
 }
+
+test('keeps the map north up: neither a drag with the right button nor Shift and an arrow key turns it', async ({ page }) => {
+  // Nothing on the screen would say that the map is turned, or turn it back. A turn would move the cursor's fix.
+  await open(page, 'central-park-loop.nmea');
+  await mapSettled(page);
+  const lanes = (await page.locator('.tl-lanes').boundingBox())!;
+  await page.mouse.move(lanes.x + 150 + (lanes.width - 150) * 0.3, lanes.y + 20);
+  const before = await cardFix(page);
+  const vp = page.viewportSize()!;
+  await page.mouse.move(vp.width * 0.7, vp.height * 0.35);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(vp.width * 0.7 + 160, vp.height * 0.35 + 40, { steps: 12 });
+  await page.mouse.up({ button: 'right' });
+  // Time for a turn to show: the one by key takes 300 ms.
+  await page.waitForTimeout(500);
+  expect(await cardFix(page), 'right button').toEqual(before);
+  await page.getByRole('region', { name: 'Map', exact: true }).focus();
+  await page.keyboard.press('Shift+ArrowRight');
+  await page.waitForTimeout(500);
+  expect(await cardFix(page), 'Shift and an arrow key').toEqual(before);
+});
 
 test('dragging along a track moves the cursor and the fix card with it', async ({ page }) => {
   await open(page, 'central-park-loop.nmea');

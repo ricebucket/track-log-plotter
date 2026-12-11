@@ -8,7 +8,6 @@ export const mapApi = {
   zoomOut: () => {},
   /** Fits the shown tracks, or with a range (timeline time) only their fixes inside it. */
   fit: (_range?: [number, number]) => {},
-  north: () => {},
 };
 
 /** Screen position of the selected track's cursor fix, for the inspector card. */

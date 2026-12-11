@@ -1,5 +1,5 @@
 // The phone layout, in a Pixel 7-sized Chromium (see playwright.config.ts).
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { expectExportFits, exportFit, iPhoneBleed, mapSettled, open, overlap, pillSides, safariStrip, stubNetwork, swipeUp, textLines, twist, wideFont } from './helpers';
 
 test.beforeEach(async ({ page }) => {
@@ -324,15 +324,7 @@ test('keeps the corrected-fix explanation inside the window on a phone on its si
   expect(tip.y + tip.height).toBeLessThanOrEqual(412);
 });
 
-/** A map button with a notice showing: clear of the notice, and what is at its center is the button itself. */
-async function clearOf(page: Page, notice: Locator, button: Locator, name: string) {
-  const b = (await button.boundingBox())!;
-  expect(overlap((await notice.boundingBox())!, b), name).toBe(0);
-  const at = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.getAttribute('aria-label'), [b.x + b.width / 2, b.y + b.height / 2]);
-  expect(at).toBe(name);
-}
-
-test('keeps the notices clear of Fit and the compass under the Options button', async ({ page }) => {
+test('keeps the notices clear of Fit under the Options button', async ({ page }) => {
   // A damaged file's notices across the top: its problems, and one for each kind of point left out. The timeline
   // starts minimized on a phone, so Fit is on the map.
   await open(page, 'damaged.nmea');
@@ -340,19 +332,25 @@ test('keeps the notices clear of Fit and the compass under the Options button', 
   await expect(page.locator('.toasts .toast').first()).toBeVisible();
   const notice = page.locator('.toasts');
   await expect(notice).toBeVisible();
-  const fit = page.locator('.map-tools').getByRole('button', { name: 'Fit the tracks' });
-  await clearOf(page, notice, fit, 'Fit the tracks');
-  await fit.click({ timeout: 3000 });
-  // With the timeline shown, Fit moves into it; with the map turned, the compass shows there instead.
-  await page.getByRole('button', { name: 'Show the timeline' }).click();
-  await expect(fit).toHaveCount(0);
-  // Turned on the map between the notices and the timeline.
+  const fit = (await page.locator('.map-tools').getByRole('button', { name: 'Fit the tracks' }).boundingBox())!;
+  expect(overlap((await notice.boundingBox())!, fit)).toBe(0);
+  // Nor does the notices' box reach over it unseen: a tap there is the button's.
+  const at = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.getAttribute('aria-label'), [fit.x + fit.width / 2, fit.y + fit.height / 2]);
+  expect(at).toBe('Fit the tracks');
+});
+
+test("keeps the map north up: two fingers twisting on it don't turn it", async ({ page }) => {
+  // Nothing on the screen would say that the map is turned, or turn it back. New York and Stanford shown together make
+  // each track a dot, which a turn would move.
+  await open(page, 'central-park-loop.nmea', 'stanford-drive-car.nmea');
+  const map = page.locator('.map');
+  await expect(map).toHaveAttribute('data-marks', '2', { timeout: 20_000 });
+  const before = await map.getAttribute('data-mark-at');
   const vp = page.viewportSize()!;
-  const below = (await notice.boundingBox())!, timeline = (await page.getByRole('region', { name: 'Timeline' }).boundingBox())!;
-  await twist(page, vp.width / 2, (below.y + below.height + timeline.y) / 2);
-  const compass = page.getByRole('button', { name: 'Turn the map north up' });
-  await expect(compass).toBeVisible();
-  await clearOf(page, notice, compass, 'Turn the map north up');
+  await twist(page, vp.width / 2, vp.height / 2);
+  // Time for a turn to show.
+  await page.waitForTimeout(500);
+  expect(await map.getAttribute('data-mark-at')).toBe(before);
 });
 
 test('keeps the map credits clear of the Options button, whichever basemap they credit', async ({ page }) => {

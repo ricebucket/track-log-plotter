@@ -167,7 +167,7 @@ export async function swipeUp(page: Page, x: number, y: number, up: number) {
   await cdp.detach();
 }
 
-/** Turns the map with two fingers twisting about (x, y), as on a phone. Phone project only. */
+/** Twists two fingers about (x, y), as they would turn something on a phone's screen. Phone project only. */
 export async function twist(page: Page, x: number, y: number, degrees = 60) {
   const cdp = await page.context().newCDPSession(page);
   const fingers = (deg: number) => [0, 180].map((a, id) => {

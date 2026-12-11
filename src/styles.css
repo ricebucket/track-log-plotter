@@ -360,7 +360,6 @@ button:disabled { cursor: default; opacity: 0.5; }
 .opt-sec + .opt-sec { padding-top: 14px; border-top: 1px solid var(--line); }
 .opt-sec h3 { margin: 0; }
 .opt-sec .seg { align-self: flex-start; }
-.compass span { display: inline-flex; transition: transform 0.2s; }
 .bm-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 10px; }
 .bm-tile { display: flex; flex-direction: column; gap: 5px; padding: 0; border: 0; background: transparent; text-align: left; }
 .bm-thumb { position: relative; display: block; height: 64px; border-radius: 9px; overflow: hidden; box-shadow: 0 0 0 1px var(--line); }
@@ -422,14 +421,11 @@ button:disabled { cursor: default; opacity: 0.5; }
 .toast > svg { flex: none; margin-top: 2px; }
 .toast.is-error { background: #fde8e8; color: #6a1010; box-shadow: 0 0 0 1px rgba(138, 28, 28, 0.25), 0 10px 30px rgba(16, 24, 32, 0.18); }
 /* A window too narrow for the notices between the panel and the map buttons: they go below the buttons, across
-   the map from the panel to the right edge. The buttons' column grows by Fit (timeline minimized) and the compass. */
+   the map from the panel to the right edge. The buttons' column grows by Fit (timeline minimized). */
 @media (min-width: 721px) and (max-width: 1180px) {
   /* The padding keeps the notices themselves clear of a notch on the right (see --edge-r). */
   .app:not(.panel-min) .map-notices, .app:not(.panel-min) .toasts { --tools-h: 150px; left: var(--pane-left); right: 16px; top: calc(16px + var(--tools-h) + 12px); padding-right: calc(var(--edge-r) - 16px); }
-  .app:not(.panel-min) .map-tools:has(.has-fit) ~ .toasts, .app:not(.panel-min) .map-tools:has(.has-compass) ~ .toasts { --tools-h: 194px; }
-  .app:not(.panel-min) .map-tools:has(.has-fit.has-compass) ~ .toasts { --tools-h: 238px; }
-  .app:not(.panel-min) .map-tools:has(.has-fit) ~ .map-notices, .app:not(.panel-min) .map-tools:has(.has-compass) ~ .map-notices { --tools-h: 194px; }
-  .app:not(.panel-min) .map-tools:has(.has-fit.has-compass) ~ .map-notices { --tools-h: 238px; }
+  .app:not(.panel-min) .map-tools:has(.has-fit) ~ .toasts, .app:not(.panel-min) .map-tools:has(.has-fit) ~ .map-notices { --tools-h: 194px; }
 }
 /* With the map's notice showing, the other notices go below it, wherever the notices stand. */
 @supports (anchor-name: --a) {
@@ -498,8 +494,8 @@ button:disabled { cursor: default; opacity: 0.5; }
   .map-tools { top: 8px; right: var(--edge-r); }
   .bm-button { padding: 6px; height: 52px; }
   .zoom-stack .zoom-btn { display: none; }
-  /* Zooming is by pinching on a phone: the stack shows only for Fit or the compass. */
-  .zoom-stack:not(.has-compass):not(.has-fit) { display: none; }
+  /* Zooming is by pinching on a phone: the stack shows only for Fit. */
+  .zoom-stack:not(.has-fit) { display: none; }
   /* Hidden on screen but still read out, so the button keeps its name. */
   .bm-button-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .bm-opts { margin-left: 0; padding: 0 4px 0 8px; }
@@ -513,9 +509,8 @@ button:disabled { cursor: default; opacity: 0.5; }
   .attribution { font-size: 10px; text-align: left; }
   .tooltip { display: none; }
   .map-notices, .toasts { left: var(--edge-l); right: var(--edge-r); top: 64px; }
-  /* Below the Options button the map buttons' column shows Fit (timeline minimized) or the compass: the notices keep clear of it. */
-  .map-tools:has(.has-fit) ~ .map-notices, .map-tools:has(.has-compass) ~ .map-notices,
-  .map-tools:has(.has-fit) ~ .toasts, .map-tools:has(.has-compass) ~ .toasts { right: calc(var(--edge-r) + 52px); }
+  /* Below the Options button the map buttons' column shows Fit (timeline minimized): the notices keep clear of it. */
+  .map-tools:has(.has-fit) ~ .map-notices, .map-tools:has(.has-fit) ~ .toasts { right: calc(var(--edge-r) + 52px); }
   .brand-pill { left: var(--edge-l); top: 8px; height: 44px; gap: 10px; padding: 0 14px; }
   .brand-pill .app-title { font-size: 15px; }
   .empty-card { padding: 22px; gap: 16px; }
@@ -531,10 +526,10 @@ button:disabled { cursor: default; opacity: 0.5; }
   .zone-picker:not(.clock) { top: 16px; bottom: auto; max-height: calc(100vh - 16px - var(--edge-b)); }
 }
 /* Shorter still, the zoom buttons would reach down over the timeline's header: they go, as on a phone (pinching, the
-   wheel and a double-click zoom); Fit and the compass stay. */
+   wheel and a double-click zoom); Fit stays. */
 @media (min-width: 721px) and (max-height: 480px) {
   .zoom-stack .zoom-btn { display: none; }
-  .zoom-stack:not(.has-compass):not(.has-fit) { display: none; }
+  .zoom-stack:not(.has-fit) { display: none; }
 }
 
 /* A 360 px phone or narrower: with Minimize in it, the list's top row runs out of room (the count's two parts each keep

@@ -130,7 +130,7 @@ describe('the notices', () => {
     // From the panel's edge, below the map buttons' column, however tall the column is (--tools-h).
     const rules = [...css.matchAll(/\.app:not\(\.panel-min\) \.toasts\s*\{([^}]*)\}/g)].map((m) => m[1]);
     expect(rules.some((r) => /left:\s*var\(--pane-left\)/.test(r) && /top:[^;]*var\(--tools-h\)/.test(r))).toBe(true);
-    // Below Fit and the compass too, when the buttons' column has them.
-    for (const button of ['has-fit', 'has-compass']) expect(css).toMatch(new RegExp(`\\.${button}[^{]*~ \\.toasts[^{]*\\{[^}]*--tools-h`));
+    // Below Fit too, when the buttons' column has it.
+    expect(css).toMatch(/\.has-fit[^{]*~ \.toasts[^{]*\{[^}]*--tools-h/);
   });
 });
