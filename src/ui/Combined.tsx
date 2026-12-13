@@ -67,7 +67,7 @@ export function CombinedLogs({ item, track }: { item: TrackItem; track: ComboTra
         {src.map((s, k) => {
           const on = item.logs?.[k] ?? true;
           const label = on ? t('combine.hideLog', { k: names[k] }) : t('combine.showLog', { k: names[k] });
-          const sub = [t('combine.counts', { p: fmtPercent(s.share, loc) }), Number.isNaN(s.typicalM) ? t('combine.typicalUnknown') : t('combine.typical', { m: metresText(s.typicalM) })];
+          const sub = [t('combine.counts', { p: fmtPercent(s.share, loc) }), Number.isNaN(s.typicalM) ? t('combine.typicalUnknown') : t(s.atFloor ? 'combine.typicalUnder' : 'combine.typical', { m: metresText(s.typicalM) })];
           if (!on) sub.push(t('combine.hidden'));
           return (
             <li key={k} class={on ? undefined : 'is-off'} data-log={names[k]}>

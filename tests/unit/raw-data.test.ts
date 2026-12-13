@@ -145,6 +145,29 @@ describe('a log without times', () => {
     expect(stepFix(T0, 1, lanes, { A: 0 })).toBeNull();
   });
 
+  it('keeps the pieces of its file apart: no line from one track, segment or route to the next', () => {
+    // Only the points with times were told where a new piece starts: a planned file of three pieces was one line,
+    // with a straight stroke (and its length) from the end of each piece to the start of the next.
+    const piece = (k: number) => [0, 1].map((j) => `<trkpt lat="${(40.7 + k * 0.03 + j * 0.0001).toFixed(4)}" lon="-73.9650"/>`).join('');
+    const t = opened(`<?xml version="1.0"?><gpx version="1.1" creator="Test"><trk><trkseg>${piece(0)}</trkseg><trkseg>${piece(1)}</trkseg></trk><trk><trkseg>${piece(2)}</trkseg></trk></gpx>`);
+    expect([t.timeless, Array.from(t.cols.seg), Array.from(t.derived.gap)]).toEqual([true, [0, 0, 1, 0, 1, 0], [0, 0, 1, 0, 1, 0]]);
+    expect(t.derived.stats.distanceM).toBeLessThan(100);
+    // Routes too.
+    const r = opened(`<?xml version="1.0"?><gpx version="1.1" creator="Test"><rte>${piece(0).replaceAll('trkpt', 'rtept')}</rte><rte>${piece(1).replaceAll('trkpt', 'rtept')}</rte></gpx>`);
+    expect([r.timeless, Array.from(r.cols.seg)]).toEqual([true, [0, 0, 1, 0]]);
+    expect(r.derived.stats.distanceM).toBeLessThan(100);
+  });
+
+  it('has no time zone to pick when its times can\'t be read', () => {
+    // Times in a form the reader doesn't take, and without a zone, gave the log a time zone to pick though it had no
+    // times. Its zone list then failed on the missing time, and took the panel with it.
+    const t = opened(gpx(pt(0, null, '<time>14/06/2026 13:05:00</time>') + pt(1, null, '<time>14/06/2026 13:05:01</time>')));
+    expect([t.timeless, t.clock, t.notes.some((n) => n.kind === 'noZone')]).toEqual([true, undefined, false]);
+    // A time the reader does take, without a zone, still gives one.
+    const zoneless = opened(gpx(pt(0, null, '<time>2026-06-14T13:05:00</time>') + pt(1, null, '<time>2026-06-14T13:05:01</time>')));
+    expect([zoneless.timeless, zoneless.clock]).toEqual([undefined, 'utc']);
+  });
+
   it('can\'t be combined: it has no time to share', () => {
     expect(checkCombine([tr(), opened(timed(0, 1, 2, 3))])).toEqual({ ok: false, reason: 'timeless' });
   });

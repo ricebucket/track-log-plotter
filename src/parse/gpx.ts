@@ -18,7 +18,7 @@ const IGNORED_NAMES = new Map<string, string>(Object.entries({
 /** Elements that hold others: a stray close tag never closes one of these. */
 const STRUCTURE = new Set(['gpx', 'metadata', 'trk', 'trkseg', 'trkpt', 'rte', 'rtept', 'wpt', 'extensions']);
 
-const POINT_FIELDS = new Set(['ele', 'time', 'hdop', 'vdop', 'pdop', 'sat', 'fix', 'geoidheight', 'speed', 'spd', 'sog', 'course', 'crs', 'cog', 'heading', 'name', 'sym', 'type', 'desc', 'cmt', 'src', 'link', 'magvar', 'ageofdgpsdata', 'dgpsid', 'extensions', 'text', 'hr', 'heartrate', 'steps', 'hacc', 'vacc']);
+const POINT_FIELDS = new Set(['ele', 'time', 'hdop', 'vdop', 'pdop', 'sat', 'fix', 'geoidheight', 'speed', 'spd', 'sog', 'course', 'crs', 'cog', 'heading', 'name', 'sym', 'type', 'desc', 'cmt', 'src', 'link', 'magvar', 'ageofdgpsdata', 'dgpsid', 'extensions', 'text', 'hr', 'heartrate', 'steps', 'hacc', 'vacc', 'hAcc', 'vAcc']);
 
 /** A dilution of precision of 0 is a placeholder: real values are never below about 0.5. */
 /** A dilution of precision, as the file gives it (0 included). */
@@ -159,10 +159,10 @@ export function parseGpx(text: string): ParsedTrack {
       if (g.kind & 1) extDepth++;
       if (g.kind & 2) garminDepth++;
       if (name === 'gpx' && stack.length === 1) creator = attrs.get('creator')?.trim() || null;
-      else if (name === 'trk') b.breakSegment();
-      else if (name === 'trkseg') b.breakSegment();
+      // A new track or segment starts a new piece, for the points with times and for those without alike.
+      else if (name === 'trk' || name === 'trkseg') { b.breakSegment(); tb.breakSegment(); }
       else if (name === 'trkpt') { pt = newPoint(attrs, line); ptRoute = false; points++; }
-      else if (name === 'rte') rb.breakSegment();
+      else if (name === 'rte') { rb.breakSegment(); trb.breakSegment(); }
       else if (name === 'rtept') { pt = newPoint(attrs, line); ptRoute = true; routePoints++; }
       // A waypoint is a child of <gpx>, or follows one whose close tag was damaged (and so is still open).
       else if (name === 'wpt' && (stack.length === 2 || stack[stack.length - 2] === 'wpt')) wpt = newPoint(attrs, line);
@@ -229,7 +229,8 @@ export function parseGpx(text: string): ParsedTrack {
           if (direct) {
             const t = usualTime(v);
             if (t === t) p.t = t; // ends in Z: zoned
-            else { const r = parseIsoTime(v); p.t = r.t; if (!r.zoned) noZone = true; }
+            // A time that couldn't be read has no zone to ask about.
+            else { const r = parseIsoTime(v); p.t = r.t; if (!r.zoned && r.t === r.t) noZone = true; }
           }
           break;
         case 'ele': if (direct) p.ele = num(v); break;
@@ -244,8 +245,9 @@ export function parseGpx(text: string): ParsedTrack {
         case 'course': case 'heading': case 'crs': case 'cog': p.course = num(v); break;
         case 'hr': case 'heartrate': if (inExt) p.hr = num(v); break;
         case 'steps': if (inExt) p.steps = num(v); break;
-        case 'hacc': if (inExt) p.hacc = num(v); break;
-        case 'vacc': if (inExt) p.vacc = num(v); break;
+        // Written in lower case by some apps, and with a capital by others.
+        case 'hacc': case 'hAcc': if (inExt) p.hacc = num(v); break;
+        case 'vacc': case 'vAcc': if (inExt) p.vacc = num(v); break;
         case 'speed': case 'spd': case 'sog':
           if (direct || garmin) { p.speedKnown = num(v); anyKnownSpeed = true; }
           else if (inExt) { p.speedVendor = num(v); anyVendorSpeed = true; }
@@ -295,7 +297,9 @@ export function parseGpx(text: string): ParsedTrack {
   else if (!result.complete || stack.length > 0) problems.push({ kind: 'unclosed', kept: cols.n });
   if (cols.n === 0) problems.push({ kind: 'noFixes' });
 
-  if (noZone) notes.push({ kind: 'noZone' });
+  // A log without times has no time zone to pick, whatever its waypoints' times say.
+  const zoneless = noZone && !noTimes;
+  if (zoneless) notes.push({ kind: 'noZone' });
   if (noTimes) notes.push({ kind: 'noTimes' });
   else if (timeless && !useRoute) notes.push({ kind: 'timeless', count: timeless });
   if (voidCount) notes.push({ kind: 'void', count: voidCount });
@@ -321,7 +325,7 @@ export function parseGpx(text: string): ParsedTrack {
 
   return {
     format: 'gpx', creator, name: useRoute || timelessRoute ? rteName : trkName, cols, flags, problems, notes, fields, lines: useRoute || timelessRoute ? routePoints : points,
-    ...(noZone ? { clock: 'utc' } : {}), ...(bridged ? { bridged } : {}), ...(noTimes ? { timeless: true as const } : {}),
+    ...(zoneless ? { clock: 'utc' } : {}), ...(bridged ? { bridged } : {}), ...(noTimes ? { timeless: true as const } : {}),
   };
 }
 

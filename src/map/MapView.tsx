@@ -10,7 +10,7 @@ import { BASEMAPS, basemapFailed, plainStyle, showsName, styleKey, TEXT_FONT, ZH
 import { boundsIn, boundsOf, buildCursors, buildFixPoints, buildFlags, buildGaps, buildLogCursors, buildLogLines, buildMarks, buildPaths, buildRuns, metersPerPixel, nearestFix, showsLogs } from './geojson';
 import { CASING, GAP, LEFT_OUT } from '../color/palettes';
 import { traceShape, type BadgeShape } from '../color/shapes';
-import { mapApi, mapFailed, tipXY } from './bridge';
+import { CLICK_WAIT_MS, mapApi, mapFailed, tipXY } from './bridge';
 import { nearestFix as fixNearTime, withinTimes } from '../state/timeview';
 import { NARROW } from '../ui/hooks';
 
@@ -162,6 +162,9 @@ function start(ml: MapLibre, container: HTMLDivElement): () => void {
       // to turn it (a drag with the right button, or with Ctrl); those by touch and by key are switched off below.
       dragRotate: false,
       maxPitch: 0,
+      // Nor can it be tilted. The tilt gesture (two fingers side by side, dragged up or down) is switched off as well:
+      // left on, it could tilt nothing, but kept those fingers from moving the map.
+      touchPitch: false,
       locale: { 'Map.Title': S.t('map.label') },
       localIdeographFontFamily: "'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Noto Sans SC', sans-serif",
     });
@@ -370,6 +373,9 @@ function start(ml: MapLibre, container: HTMLDivElement): () => void {
   // Clicking a track line selects it and moves the cursor to the nearest fix; in a log without times, which has no
   // moment for the cursor, it opens the fix card at the nearest point instead (on a desktop: a phone has no card).
   // Clicking anywhere else removes the cursor, which closes the fix card.
+  // A click off the tracks closes the fix card, after a wait in which a second click makes it a double-click.
+  let closing = 0;
+  disposers.push(() => clearTimeout(closing));
   map.on('click', (e) => {
     if (!ready.peek()) return;
     // A dot for a track too small to see: select that track and zoom to it.
@@ -382,7 +388,21 @@ function start(ml: MapLibre, container: HTMLDivElement): () => void {
     }
     const hit = map.queryRenderedFeatures([[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]], { layers: PICK });
     const it = itemAt(hit[0]?.properties?.id);
-    if (!it) { S.clearCursor(); return; }
+    // A second click, on a track or off them, takes back the first one's close: that was a double-click.
+    const second = closing !== 0;
+    clearTimeout(closing);
+    closing = 0;
+    if (!it) {
+      // While it plays, a click off the tracks does nothing: Pause, or the card's Close, stops it.
+      if (second || S.playing.peek()) return;
+      // Closed only if the card is still the one that was clicked off: a cursor moved meanwhile stays.
+      const at = S.cursorT.peek(), picked = S.pickedPoint.peek();
+      closing = window.setTimeout(() => {
+        closing = 0;
+        if (S.cursorT.peek() === at && S.pickedPoint.peek() === picked) S.clearCursor();
+      }, CLICK_WAIT_MS);
+      return;
+    }
     S.select(it.id);
     if (!it.track.timeless) S.seek(it.id, it.track.cols.t[fixNear(it, e.lngLat, -1)]);
     else if (!narrow?.matches) S.pickPoint(it.id, fixNear(it, e.lngLat, -1));
@@ -426,12 +446,15 @@ function start(ml: MapLibre, container: HTMLDivElement): () => void {
   };
   map.on('mousedown', DRAG, (e) => { if (e.originalEvent.button === 0) startScrub(e); });
   map.on('touchstart', DRAG, (e) => { if (e.points.length === 1) startScrub(e); });
-  map.on('mousemove', (e) => { if (scrubId) scrubTo(e.lngLat); });
+  // A release can go missing (a menu or another window takes it): the drag also ends at the first move with the
+  // button no longer held, and when the window loses the focus. Else it went on following the pointer.
+  map.on('mousemove', (e) => { if (!scrubId) return; if (e.originalEvent.buttons & 1) scrubTo(e.lngLat); else endScrub(); });
   map.on('touchmove', (e) => { if (scrubId) scrubTo(e.lngLat); });
   map.on('touchend', endScrub);
   map.on('touchcancel', endScrub);
   window.addEventListener('mouseup', endScrub);
-  disposers.push(() => { window.removeEventListener('mouseup', endScrub); cancelAnimationFrame(scrubFrame); });
+  window.addEventListener('blur', endScrub);
+  disposers.push(() => { window.removeEventListener('mouseup', endScrub); window.removeEventListener('blur', endScrub); cancelAnimationFrame(scrubFrame); });
   // Hover listeners query features on every mouse move: one pair for the lines and the dots
   // together, so a move costs half the queries, and going from a line onto a dot keeps the pointer.
   map.on('mouseenter', ['tlp-line', 'tlp-mark'], () => { map.getCanvas().style.cursor = 'pointer'; });

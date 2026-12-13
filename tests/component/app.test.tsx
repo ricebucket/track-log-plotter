@@ -373,6 +373,26 @@ describe('tracks panel', () => {
     expect(document.querySelector('.tooltip')).toBeNull();
   });
 
+  it('draws the halo samples on the ground of a dark basemap, where a lone track\'s halo is white', () => {
+    // On the white card, and in the fix card, the white halo didn't show: the legend had the line alone.
+    loadFixtures('central-park-loop.nmea');
+    S.cursorT.value = S.items.value[0].track.cols.t[100];
+    tipXY.value = { x: 600, y: 300 };
+    render(<App Map={NoMap} />);
+    const grounds = (where: string) => [...document.querySelectorAll(`${where} svg`)].map((svg) => svg.querySelector('rect')?.getAttribute('fill') ?? null);
+    // Dark enough for a white halo to show on it.
+    const isDark = (c: string | null) => c !== null && [1, 3, 5].every((k) => parseInt(c.slice(k, k + 2), 16) < 128);
+    expect(grounds('.halo-key').length).toBeGreaterThan(1);
+    expect([...grounds('.halo-key'), ...grounds('.tip-halo')].every((c) => c === null)).toBe(true);
+    for (const id of ['dark', 'satellite', 'hybrid'] as const) {
+      act(() => { S.basemap.value = id; });
+      expect(grounds('.halo-key').every(isDark), `${id}: the card`).toBe(true);
+      expect(grounds('.tip-halo').every(isDark) && grounds('.tip-halo').length === 1, `${id}: the fix card`).toBe(true);
+    }
+    act(() => { S.basemap.value = 'osm'; });
+    expect([...grounds('.halo-key'), ...grounds('.tip-halo')].every((c) => c === null)).toBe(true);
+  });
+
   it('highlights the measures on the color and the halo in the fix card', () => {
     loadFixtures('central-park-loop.nmea');
     S.cursorT.value = S.items.value[0].track.cols.t[100];

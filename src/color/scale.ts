@@ -173,7 +173,7 @@ export function buildScale(key: MeasureKey, tracks: LoadedTrack[], factor = 1, r
   return { key, steps, edges: niceEdges(qs), factor, relative: false, log: false };
 }
 
-/** Share of the track's time spent in each step (fractions that sum to 1, or all 0). */
+/** Share of the track's time spent in each step (fractions that sum to 1, or all 0); of its points, for a log without times. */
 export function timeShares(tr: LoadedTrack, scale: Scale): number[] {
   // Scales and tracks never change once made: each pair is counted once, not on every render.
   let byTrack = sharesMemo.get(scale);
@@ -187,6 +187,15 @@ const sharesMemo = new WeakMap<Scale, WeakMap<LoadedTrack, number[]>>();
 
 function countShares(track: LoadedTrack, scale: Scale): number[] {
   const out: number[] = Array.from({ length: scale.steps }, () => 0);
+  // A log without times has no time to share out: each step's share of its points instead (its legend says so).
+  if (track.timeless) {
+    let points = 0;
+    for (let i = 0; i < track.cols.n; i++) {
+      const k = stepOf(scale, valueAt(track, scale.key, i));
+      if (k >= 0) { out[k]++; points++; }
+    }
+    return points > 0 ? out.map((v) => v / points) : out;
+  }
   // In time order: a log keeps fixes earlier than the one before them where the file has them.
   const tr = timeView(track);
   const { t } = tr.cols;

@@ -27,10 +27,13 @@ export function timeView<T extends LoadedTrack>(track: T): T {
   const cols = { n } as Columns;
   for (const [k, v] of Object.entries(track.cols)) if (k !== 'n') (cols as unknown as Record<string, unknown>)[k] = perm(v as Float64Array);
   const d = track.derived;
+  // A step across repeats dropped when the file was read isn't a gap, here as in the file's order (see derive): the
+  // mark goes with its fix.
+  const bridged = track.bridged ? perm(track.bridged) : undefined;
   const gap = new Uint8Array(n), gapS = gapThreshold(d.stats.intervalS);
-  for (let k = 1; k < n; k++) if (cols.seg[k] || (cols.t[k] - cols.t[k - 1]) / 1000 > gapS) gap[k] = 1;
+  for (let k = 1; k < n; k++) if (cols.seg[k] || ((cols.t[k] - cols.t[k - 1]) / 1000 > gapS && !(bridged && bridged[k]))) gap[k] = 1;
   const derived: Derived = { ...d, dist: perm(d.dist), kmh: perm(d.kmh), grade: perm(d.grade), gap, accuracy: perm(d.accuracy), order: null };
-  const view = { ...track, cols, derived, ...(track.bridged ? { bridged: perm(track.bridged) } : {}), ...(track.eleBreak ? { eleBreak: perm(track.eleBreak) } : {}) };
+  const view = { ...track, cols, derived, ...(bridged ? { bridged } : {}), ...(track.eleBreak ? { eleBreak: perm(track.eleBreak) } : {}) };
   views.set(track, view);
   return view as T;
 }

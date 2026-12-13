@@ -56,9 +56,9 @@ describe("Combine's time zone notice", () => {
     S.addLoaded([load('stanford-drive-car.nmea'), load('roosevelt-island-run.gpx')]);
     render(<App Map={NoMap} />);
     // About a track that has gone (as a notice left behind would be): nothing shows.
-    act(() => { S.comboAsk.value = { kind: 'zone', id: 'gone', ids: null, none: true }; });
+    act(() => { S.comboAsk.value = { kind: 'zone', id: 'gone', clock: undefined, ids: null, none: true }; });
     expect(zoneToast()).toBeNull();
-    act(() => { S.comboAsk.value = { kind: 'zone', id: idOf('B'), ids: null, none: true }; });
+    act(() => { S.comboAsk.value = { kind: 'zone', id: idOf('B'), clock: undefined, ids: null, none: true }; });
     act(() => S.renameTrack(idOf('B'), 'Lighthouse run'));
     expect(zoneToast()!.textContent).toContain('Lighthouse run');
     fireEvent.click(within(zoneToast()!).getByRole('button', { name: 'Show properties' }));
@@ -67,7 +67,20 @@ describe("Combine's time zone notice", () => {
 });
 
 describe('the load notice', () => {
-  const toast = () => (screen.queryByText(/loaded with \d+ problems/)?.closest('.toast') ?? null) as HTMLElement | null;
+  const toast = () => document.querySelector('.toast[data-load]') as HTMLElement | null;
+
+  it('gives no count of its own, and the properties page it opens lists each kind of problem', () => {
+    // It counted only the problems that lose nothing ("2 problems"), beside a badge that counted all four.
+    const damaged = load('damaged.nmea');
+    S.addLoaded([damaged]);
+    render(<App Map={NoMap} />);
+    expect(toast()!.textContent).toContain('damaged.nmea');
+    expect(toast()!.textContent!.replace('damaged.nmea', '')).not.toMatch(/\d/);
+    fireEvent.click(within(toast()!).getByRole('button', { name: 'Show properties' }));
+    const titles = [...document.querySelectorAll('.problem-card strong')].map((x) => x.textContent);
+    expect(titles).toHaveLength(damaged.problems.length);
+    expect(new Set(titles).size).toBe(new Set(damaged.problems.map((x) => x.kind)).size);
+  });
 
   it("names the load's first file with problems while it is in the list, and stays dismissed for the files it was about", () => {
     const damaged = load('damaged.nmea');

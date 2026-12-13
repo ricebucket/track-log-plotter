@@ -2,6 +2,12 @@
 // (component tests run without WebGL).
 import { signal } from '@preact/signals';
 
+/**
+ * How long a click off the tracks waits before it closes the fix card (ms): a second click within it makes a
+ * double-click, which zooms the map and leaves the card alone. A browser only says so at the second click.
+ */
+export const CLICK_WAIT_MS = 250;
+
 /** Map controls for the buttons beside the map. Filled in once the map exists. */
 export const mapApi = {
   zoomIn: () => {},

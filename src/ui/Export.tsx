@@ -35,14 +35,26 @@ export function kmlLabels(): KmlLabels {
     },
     fix: (q) => valueText('fix', q),
     presses: t('details.flags'),
+    noDates: t('export.noDates'),
   };
 }
 
 let running: AbortController | null = null;
+/** How many files are being made or waiting their turn, and when the last of them is done. */
+let asked = 0;
+let last: Promise<void> = Promise.resolve();
 
-/** Makes the track's file and hands it to the browser to save. One file at a time. */
-export async function startExport(item: TrackItem, kind: ExportKind): Promise<void> {
-  if (running) return;
+/**
+ * Makes the track's file and hands it to the browser to save. One file at a time: with none under way it starts at
+ * once; a file asked for while another is being made is made once that one is done (or cancelled).
+ */
+export function startExport(item: TrackItem, kind: ExportKind): Promise<void> {
+  const job = asked++ === 0 ? makeExport(item, kind) : last.then(() => makeExport(item, kind));
+  last = job.then(() => { asked--; });
+  return last;
+}
+
+async function makeExport(item: TrackItem, kind: ExportKind): Promise<void> {
   const name = trackName(item);
   const file = exportName(item.track, name, kind);
   const stop = new AbortController();
@@ -54,10 +66,13 @@ export async function startExport(item: TrackItem, kind: ExportKind): Promise<vo
       name, color: FAMILIES[item.fam % 3].badge, labels: kmlLabels(), signal: stop.signal,
       onProgress: (done) => { S.exportJob.value = { file, done, shown: performance.now() - began >= SHOW_PROGRESS_MS }; },
     });
-    saveFile(blob, file);
+    // Cancelled as its last piece was being made: nothing is saved.
+    if (!stop.signal.aborted) saveFile(blob, file);
     S.exportJob.value = null;
-  } catch {
+  } catch (e) {
     S.exportJob.value = stop.signal.aborted ? null : { file, done: 0, shown: true, failed: true };
+    // The notice can only say that it failed: why is left here, for whoever looks into it.
+    if (!stop.signal.aborted) console.error('Export:', e);
   } finally {
     running = null;
   }

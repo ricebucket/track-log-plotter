@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/preact';
 import { HintLayer, hint } from '../../src/ui/Computed';
 import { explain } from '../../src/ui/computedText';
+import { measureHint } from '../../src/ui/TrackRow';
 import { App } from '../../src/ui/App';
 import * as S from '../../src/state/store';
 import { parseText } from '../../src/parse/index';
@@ -33,6 +34,16 @@ afterEach(() => {
 });
 
 describe('computed values', () => {
+  it("doesn't say the acceleration's steps come from the shown tracks: they are fixed", () => {
+    // Its legend carried the sentence about steps chosen from the shown tracks, which change as tracks are shown or
+    // hidden. Acceleration's steps never do.
+    S.addLoaded([load('central-park-loop-motion.csv')]);
+    const item = S.items.value[0];
+    expect(measureHint(item, 'accel', S.scaleFor(item.track, 'accel'))).toBe(explain.accel());
+    // Elevation's steps do come from the shown tracks.
+    expect(measureHint(item, 'ele', S.scaleFor(item.track, 'ele'))).toBe(explain.steps());
+  });
+
   it('explains the computed stats on the track row', () => {
     S.addLoaded([load('central-park-loop.nmea')]);
     render(<App Map={NoMap} />);

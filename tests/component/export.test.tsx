@@ -123,12 +123,36 @@ describe('a file that takes a while', () => {
     expect(S.exportJob.value).toBeNull();
   });
 
+  it('makes a second file asked for while the first is being made, once that one is done', async () => {
+    // The second was dropped without a word: its menu closed, and nothing was saved.
+    const one = item(long());
+    render(<App Map={NoMap} />);
+    await act(async () => { await Promise.all([startExport(one, 'gpx'), startExport(one, 'kmz')]); });
+    expect(saved.map((s) => s.name)).toEqual(['loop-1 converted.gpx', 'loop-1 converted.kmz']);
+    expect(S.exportJob.value).toBeNull();
+  });
+
+  it('saves nothing when Cancel comes just as the file is finished', async () => {
+    // The file was only stopped between its pieces: cancelled during the last one, its notice went and the file was
+    // saved all the same.
+    const one = item(long());
+    render(<App Map={NoMap} />);
+    const stop = S.exportJob.subscribe((j) => { if (j?.done === 1) cancelExport(); });
+    await act(() => startExport(one, 'gpx'));
+    stop();
+    expect(saved).toEqual([]);
+    expect(S.exportJob.value).toBeNull();
+  });
+
   it('says so when the file couldn\'t be made', async () => {
     const one = item(load('central-park-loop.nmea'));
     render(<App Map={NoMap} />);
     // A track whose positions can't be read stands for any failure while the file is made.
     const broken = { ...one, track: { ...one.track, cols: { ...one.track.cols, lat: undefined as unknown as Float64Array } } };
+    // The notice can't say why: the reason goes to the console, for whoever looks into it (it was thrown away).
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     await act(() => startExport(broken, 'gpx'));
+    expect(logged).toHaveBeenCalled();
     const toast = screen.getByRole('alert');
     expect(toast.textContent).toContain('central-park-loop converted.gpx');
     fireEvent.click(within(toast).getByRole('button', { name: 'Dismiss' }));

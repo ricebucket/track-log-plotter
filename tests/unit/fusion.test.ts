@@ -201,6 +201,18 @@ describe('Columbus Fusion logs', () => {
       { kind: 'void', count: 1 }, { kind: 'badPosition', count: 1 }, { kind: 'nullIsland', count: 1 }]);
   });
 
+  it('keeps a saved point only where its fix is kept', () => {
+    // A row tagged C whose position was left out (off the Earth, or at 0, 0 far from the track) still left a button
+    // press there, for the map and the exported files.
+    const p = parseFusion(HEAD
+      + 'T,260614,130500,40.7681,-73.9812,25.0,3.6,90.0\r\n'
+      + 'C,,130501,95.5,-73.9811,25.0,3.6,90.0\r\n'
+      + 'C,,130502,0,0,25.0,3.6,90.0\r\n'
+      + 'C,,130503,40.7683,-73.9810,25.0,3.6,90.0\r\n');
+    expect(p.cols.n).toBe(2);
+    expect(p.flags.map((f) => [f.n, f.lat, f.lon])).toEqual([[1, 40.7683, -73.981]]);
+  });
+
   it('counts the readings after a time without a position toward no fix', () => {
     // A fix, a second without a position (and stronger readings), then two more fixes: five readings each.
     const head = '# Format=ColumbusFusion; Version=1.0; Type=GNSS+IMU\r\ntag,date,time,lat,lon,alt,speed,heading,ax,ay,az\r\n';

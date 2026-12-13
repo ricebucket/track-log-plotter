@@ -156,6 +156,45 @@ describe('combining logs: the Stanford drive', () => {
     expect(Math.abs(l.clockS)).toBeLessThan(0.2);
   });
 
+  it('carries the sources\' button presses over, each at its own place and at its time on the combined clock', () => {
+    // A combined track had none of its sources' presses.
+    const gate = { n: 1, t: phone.cols.t[100], lat: phone.cols.lat[100], lon: phone.cols.lon[100], name: 'Gate' };
+    const untimed = { n: 2, t: NaN, lat: phone.cols.lat[5], lon: phone.cols.lon[5], name: null };
+    const bend = { n: 1, t: car.cols.t[400], lat: car.cols.lat[400], lon: car.cols.lon[400], name: null };
+    const logs = [{ ...car, flags: [bend] }, { ...phone, flags: [gate, untimed] }];
+    const c = combined(logs);
+    // The phone's clock, about 3 s fast, was moved to the car's: its press moves with it. The car's stays.
+    const moved = c.combo.sources[1].clockS * 1000;
+    expect(Math.abs(moved)).toBeGreaterThan(2000);
+    const timed = [{ ...gate, t: gate.t - moved }, bend].sort((a, b) => a.t - b.t);
+    expect(c.flags.map((f) => [f.n, f.t, f.lat, f.lon, f.name])).toEqual([...timed, untimed].map((f, i) => [i + 1, f.t, f.lat, f.lon, f.name]));
+    expect(c.fields).toContain('flags');
+    // With the phone trusted most, it keeps its clock, and the car's press moves instead.
+    const again = recombine(c, [1, 3]);
+    expect(again.combo.ref).toBe(1);
+    expect(again.flags.find((f) => f.name === 'Gate')!.t).toBe(gate.t);
+    expect(again.flags.find((f) => f.name === null && f.t === f.t)!.t).toBe(bend.t - again.combo.sources[0].clockS * 1000);
+    // None to carry: none.
+    expect([combined([car, phone]).flags, combined([car, phone]).fields.includes('flags')]).toEqual([[], false]);
+  });
+
+  it('marks a typical error that is only the floor, so it isn\'t shown as measured', () => {
+    // Three loggers with the same noise, the second 2 m east and the third 2 m west of the first: the spread puts
+    // the first one's error below zero, which is raised to the floor and read "typical error 0.5 m".
+    const path = (sec: number): [number, number] => {
+      const turns = [[1, 0], [0, 1], [-1, 0], [0, 1]], leg = Math.floor(sec / 60);
+      let east = 0, north = 0;
+      for (let k = 0; k < leg; k++) { east += turns[k % 4][0] * 84; north += turns[k % 4][1] * 84; }
+      return [east + turns[leg % 4][0] * 1.4 * (sec - leg * 60), north + turns[leg % 4][1] * 1.4 * (sec - leg * 60)];
+    };
+    const logger3 = (seed: number, eastM: number) => { const r = noiseFrom(seed); return logAt(1200, (i) => { const [e, n] = path(i); return [e + eastM + r(), n + r()]; }); };
+    const between = combined([logger3(11, 0), logger3(23, 2), logger3(37, -2)]).combo.sources;
+    expect(between.map((x) => x.atFloor)).toEqual([true, false, false]);
+    // Measured, where the spread gives each logger an error above the floor.
+    expect(combined([logger3(11, 0), logger3(23, 0), logger3(37, 0)]).combo.sources.map((x) => x.atFloor)).toEqual([false, false, false]);
+    expect(combined([car, phone]).combo.sources.map((x) => x.atFloor)).toEqual([false, false]);
+  });
+
   it('comes out close to the best logger and better than the phone', () => {
     const toCar = median(gapsTo(three, car));
     expect(toCar).toBeLessThan(3);

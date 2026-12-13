@@ -226,6 +226,47 @@ describe('combining', () => {
     expect(S.comboNotice.value).toBeNull();
   });
 
+  it('lets go of what Combine ran into once the ticks change, select mode ends, or what it found is answered', () => {
+    // A notice that named no track outlived everything: "the same recording twice" stayed while other tracks were
+    // ticked, and after its tracks had gone.
+    S.addLoaded([walkLog({ seed: 6 }), walkLog({ seed: 6, drop: [150] }), walkLog({ seed: 9, offsetM: 3, seconds: 299 })]);
+    act(() => { S.startSelect(); S.toggleTick(idOf('A')); S.toggleTick(idOf('B')); S.combineTicked(); });
+    expect(S.comboNotice.value).toMatchObject({ kind: 'duplicate', pair: null });
+    act(() => { S.toggleTick(idOf('B')); S.toggleTick(idOf('C')); });
+    expect(S.comboNotice.value).toBeNull();
+    act(() => { S.toggleTick(idOf('C')); S.toggleTick(idOf('B')); S.combineTicked(); });
+    expect(S.comboNotice.value?.kind).toBe('duplicate');
+    act(() => S.remove(idOf('B')));
+    expect(S.comboNotice.value).toBeNull();
+    act(() => { S.toggleTick(idOf('C')); S.combineTicked(); S.endSelect(); });
+    expect(S.comboNotice.value).toBeNull();
+
+    // "Not the same trip?" keeps the combined track it made. Once one of its logs is read in another time zone, that
+    // track is of the log as it was: "Combine anyway" added it all the same.
+    S.resetForTests();
+    S.addLoaded([walkLog({ seed: 2 }), { ...walkLog({ seed: 3, offsetM: 400, seconds: 299 }), clock: 'utc' as const }]);
+    act(() => { S.startSelect(); S.toggleTick(idOf('A')); S.toggleTick(idOf('B')); S.combineTicked(); });
+    expect(S.comboNotice.value?.kind).toBe('apart');
+    act(() => S.setClock(idOf('B'), 'Asia/Tokyo'));
+    expect([S.comboNotice.value, S.confirmApart(), S.items.value.length]).toEqual([null, null, 2]);
+
+    // "Check its time zone" went on showing after the zone was changed.
+    S.resetForTests();
+    S.addLoaded([load('stanford-drive-car.nmea'), load('stanford-drive-logger.csv')]);
+    act(() => { S.startSelect(); S.toggleTick(idOf('A')); S.toggleTick(idOf('B')); S.combineTicked(); S.endSelect(); });
+    expect(S.comboNotice.value).toMatchObject({ kind: 'zone', id: idOf('B') });
+    act(() => S.setClock(idOf('B'), 'America/Los_Angeles'));
+    expect(S.comboNotice.value).toBeNull();
+  });
+
+  it('says the list is full only while it is', () => {
+    S.addLoaded([walkLog({ seed: 2 }), walkLog({ seed: 3, offsetM: 3, seconds: 299 }), ...Array.from({ length: 8 }, (_, k) => walkLog({ seed: 10 + k }))]);
+    act(() => { S.startSelect(); S.toggleTick(idOf('A')); S.toggleTick(idOf('B')); S.combineTicked(); });
+    expect(S.comboNotice.value).toEqual({ kind: 'full' });
+    act(() => S.remove(idOf('J')));
+    expect(S.comboNotice.value).toBeNull();
+  });
+
   it('names the two tracks that are one recording, when three are ticked', () => {
     // The same fixes at the same moments, but for one: found when lining the clocks up.
     S.addLoaded([walkLog({ seed: 9, offsetM: 3, seconds: 299 }), walkLog({ seed: 6 }), walkLog({ seed: 6, drop: [150] })]);

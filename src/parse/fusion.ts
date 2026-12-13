@@ -328,7 +328,8 @@ export function parseFusion(text: string): ParsedTrack {
             while (g0 < g1 && isSpace(src.charCodeAt(g0))) g0++;
             while (g1 > g0 && isSpace(src.charCodeAt(g1 - 1))) g1--;
             const c = g1 - g0 === 1 ? src.charCodeAt(g0) | 32 : 0;
-            if (c === 99 || c === 118) flags.push({ n: flags.length + 1, t, lat, lon, name: null });
+            // Only where its fix was kept: a position left out is no place for a button press either.
+            if (kept && (c === 99 || c === 118)) flags.push({ n: flags.length + 1, t, lat, lon, name: null });
           }
         } else if (timed) {
           // A time without a position: a row that is no fix, so the readings after it count toward none.
@@ -374,6 +375,12 @@ export function parseFusion(text: string): ParsedTrack {
   const timeless = b.n === 0 && tb.n > 0;
   const kb = timeless ? tb : b;
   const cols = kb.build();
+  // Fixes at 0, 0 far from the track were left out just now: a saved point there goes with its fix.
+  if (kb.counts.nullIsland) {
+    let m = 0;
+    for (const f of flags) if (f.lat !== 0 || f.lon !== 0) { f.n = m + 1; flags[m++] = f; }
+    flags.length = m;
+  }
 
   if (truncated) problems.push({ kind: 'truncated', line: truncated.line, chars: truncated.chars, kept: cols.n });
   if (badRows) problems.push({ kind: 'badRows', count: badRows, line: badRowsLine });

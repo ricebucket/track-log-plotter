@@ -7,7 +7,7 @@ import { buildScale, type Scale } from '../color/scale';
 import { eleFactor, speedFactor, type Units } from '../format';
 import { clockShift, isValidZone, type ZoneSel } from '../time/zones';
 import type { BasemapId } from '../map/basemaps';
-import { BASEMAP_IDS, isDarkBasemap } from '../map/basemaps';
+import { BASEMAP_IDS, BASEMAPS, isDarkBasemap } from '../map/basemaps';
 import { parseFile } from '../parse/client';
 import { rereadSpeeds } from '../parse/units';
 import { derive } from '../derive/derive';
@@ -99,6 +99,11 @@ export const selected = computed(() => items.value.find((x) => x.id === selected
  */
 export const selectedTrackId = computed(() => selected.value?.id ?? null);
 export const dark = computed(() => isDarkBasemap(basemap.value));
+/**
+ * The ground a sample of a track's line and halo is drawn on, in the list and the fix card: a dark basemap's own tone,
+ * or none on a light one. A halo made for a dark map is light (white, for a lone track): on a white card it didn't show.
+ */
+export const sampleGround = computed(() => (dark.value ? BASEMAPS[basemap.value].thumb.land : null));
 
 /** Offsets that line the visible tracks up on the timeline (see alignOffsets). */
 export const offsets = computed(() => alignOffsets(timedVisible.value, selected.value?.id ?? ''));
@@ -151,6 +156,12 @@ export function scaleFor(track: LoadedTrack, key: MeasureKey): Scale {
 
 /** Cursor time on the timeline axis (ms), or null before the user points anywhere. */
 export const cursorT = signal<number | null>(null);
+/**
+ * Whether the timeline is playing the tracks back. Kept here, not in the timeline's pane, because the map and the fix
+ * card go by it too: while it plays, a click off the tracks does nothing, and closing the card pauses it. The pane
+ * going (minimized) stops it.
+ */
+export const playing = signal(false);
 /** True while the cursor is being dragged along a track on the map; playback holds still meanwhile. */
 export const scrubbing = signal(false);
 /** Time of the cursor in a track's own clock. */
@@ -165,12 +176,14 @@ export function trackTime(id: string, axisT: number): number {
  */
 export const cursorItem = computed<TrackItem | null>(() => {
   const sel = selected.value;
+  // A selected log without times has no values at any moment: the first shown track that has times stands in for it.
+  const own = sel?.track.timeless ? timedVisible.value[0] ?? sel : sel;
   const ct = cursorT.value;
-  if (ct === null) return sel;
+  if (ct === null) return own;
   const lane = laneTrack.value ? visible.value.find((x) => x.id === laneTrack.value) : undefined;
   if (lane && hasFixNear(lane.track, trackTime(lane.id, ct))) return lane;
   if (sel?.vis && hasFixNear(sel.track, trackTime(sel.id, ct))) return sel;
-  return visible.value.find((it) => hasFixNear(it.track, trackTime(it.id, ct))) ?? sel;
+  return visible.value.find((it) => hasFixNear(it.track, trackTime(it.id, ct))) ?? own;
 });
 
 /**
@@ -215,7 +228,8 @@ export const laneTrack = signal<string | null>(null);
 export const timelineView = signal<[number, number] | null>(null);
 /** The track whose file time zone is being picked (properties page), or null. */
 export const clockPicker = signal<string | null>(null);
-export const limitNotice = signal<string | null>(null);
+/** The hidden track whose eye was last pressed while three others showed (see limitNotice). */
+const limitAsk = signal<string | null>(null);
 export const loadErrors = signal<{ file: string; error: string }[]>([]);
 
 // The notices about tracks are worked out from the tracks in the list, never kept as copies: a track removed takes its
@@ -227,6 +241,15 @@ const lastLoad = signal<readonly string[]>([]);
 const dismissed = signal<ReadonlySet<string>>(new Set());
 const dismiss = (keys: readonly string[]) => { if (keys.length) dismissed.value = new Set([...dismissed.value, ...keys]); };
 const inList = (id: string) => items.value.find((x) => x.id === id);
+
+/**
+ * The track whose row says "three tracks are showing": the hidden one whose eye was pressed, while it is in the list,
+ * still hidden, and three others still show. It goes as soon as one of those is hidden or removed.
+ */
+export const limitNotice = computed(() => {
+  const x = limitAsk.value === null ? undefined : inList(limitAsk.value);
+  return x && !x.vis && visible.value.length >= SHOW_LIMIT ? x.id : null;
+});
 
 /** A computed value that hands on its last value while a new one is the same: what reads it isn't redrawn for nothing. */
 function sameAsBefore<T>(work: () => T) {
@@ -242,14 +265,13 @@ function sameAsBefore<T>(work: () => T) {
 const UNLOSSY = new Set(['glued', 'garbage', 'noSentence']);
 const unlossy = (track: LoadedTrack) => track.problems.filter((p) => UNLOSSY.has(p.kind)).length;
 
-export interface LoadNotice { id: string; problems: number }
+export interface LoadNotice { id: string }
 /** The first track of the last load whose file had problems that lose nothing, while it is in the list. */
 export const loadNotice = sameAsBefore<LoadNotice | null>(() => {
   const off = dismissed.value;
   for (const id of lastLoad.value) {
     const x = inList(id);
-    const problems = x ? unlossy(x.track) : 0;
-    if (problems && !off.has(`problems:${id}`)) return { id, problems };
+    if (x && unlossy(x.track) && !off.has(`problems:${id}`)) return { id };
   }
   return null;
 });
@@ -301,6 +323,8 @@ export function dropsOf(track: LoadedTrack): [DropKind, number | null][] {
   return out;
 }
 
+/** Files turned away because ten tracks were loaded: counted over loads that overlap, and forgotten once a track is
+ * removed (there is room again). */
 export const skippedCount = signal(0);
 export const loadingCount = signal(0);
 /**
@@ -315,28 +339,46 @@ export const selecting = signal(false);
 export const ticked = signal<string[]>([]);
 /** What pressing Combine ran into, shown as a notice: a time zone to check, the same recording twice, logs that may not be one trip. */
 export type ComboNotice =
-  /** ids: the tracks ticked, while each shares time with another as they are: "Combine anyway" combines them.
+  /** id: the log whose time zone to check, and clock: the zone it was read in then (a change of zone answers it).
+   * ids: the tracks ticked, while each shares time with another as they are: "Combine anyway" combines them.
    * none: they don't (worded so). */
-  | { kind: 'zone'; id: string; ids: string[] | null; none: boolean }
-  /** pair: of three tracks ticked, the two that are one recording. */
-  | { kind: 'duplicate'; pair: [string, string] | null }
+  | { kind: 'zone'; id: string; clock: ZoneSel | undefined; ids: string[] | null; none: boolean }
+  /** ids: the tracks ticked. pair: of three, the two that are one recording. */
+  | { kind: 'duplicate'; ids: string[]; pair: [string, string] | null }
   | { kind: 'apart'; track: ComboTrack; ids: string[] }
   | { kind: 'full' }
-  | { kind: 'empty' }
-  | { kind: 'tooLong' };
+  | { kind: 'empty'; ids: string[] }
+  | { kind: 'tooLong'; ids: string[] };
 /** What pressing Combine last ran into, as it found it: what shows of it is comboNotice. */
 export const comboAsk = signal<ComboNotice | null>(null);
 
 /** The tracks a notice of Combine's is about. */
 function comboIds(c: ComboNotice): readonly string[] {
-  return c.kind === 'zone' ? [c.id, ...(c.ids ?? [])] : c.kind === 'duplicate' ? (c.pair ?? []) : c.kind === 'apart' ? c.ids : [];
+  return c.kind === 'zone' ? [c.id, ...(c.ids ?? [])] : c.kind === 'full' ? [] : c.ids;
 }
 
-/** What Combine ran into, while every track it is about is in the list: it goes with any of them. */
+/**
+ * What Combine ran into, while it still holds: every track it is about is in the list (it goes with any of them), and
+ * nothing has answered it since. A time zone to check goes once that log is read in another zone; "the list is full"
+ * once it isn't; and the combined track held back by "not the same trip?" once one of its logs has been read again
+ * (another time zone or speed unit), since it was made from the log as it was.
+ */
 export const comboNotice = computed(() => {
   const c = comboAsk.value;
-  return c && comboIds(c).every(inList) ? c : null;
+  if (!c || !comboIds(c).every(inList)) return null;
+  if (c.kind === 'zone') return inList(c.id)!.track.clock === c.clock ? c : null;
+  if (c.kind === 'full') return items.value.length >= LOAD_LIMIT ? c : null;
+  if (c.kind === 'apart') return c.track.combo.sources.every((src, k) => src.track === inList(c.ids[k])!.track) ? c : null;
+  return c;
 });
+
+/** The ticks changed, or select mode ended: what Combine ran into was about the tracks ticked then. Only the time
+ * zone stays worth checking, without its offer to combine those tracks anyway. */
+function ticksMoved() {
+  const c = comboAsk.value;
+  if (c?.kind === 'zone') { if (c.ids) comboAsk.value = { ...c, ids: null }; }
+  else if (c) comboAsk.value = null;
+}
 
 export function dismissCombo() {
   comboAsk.value = null;
@@ -366,10 +408,12 @@ export function addLoaded(loaded: LoadedTrack[]) {
       if (page.value.kind === 'details') page.value = { kind: 'tracks' };
       // What reading them lost: the notices follow from the tracks (see loadNotice and dropNotices).
       lastLoad.value = [...lastLoad.value, ...r.added];
-      fitOwed.value = true;
+      // The map fits what it shows: a track added hidden (three others show already) changes nothing there.
+      if (r.items.some((x) => x.vis && r.added.includes(x.id))) fitOwed.value = true;
       cursorT.value = null;
     }
-    skippedCount.value = r.skipped;
+    // Loads that overlap add to the count; a new load starts it over (see readFiles).
+    skippedCount.value += r.skipped;
   });
 }
 
@@ -399,6 +443,7 @@ async function readFiles(files: File[], origin: Origin) {
       loadErrors.value = [];
       lastLoad.value = [];
       dismissed.value = new Set();
+      skippedCount.value = 0;
     });
   }
   loadingCount.value += files.length;
@@ -486,7 +531,7 @@ export function toggleVisible(id: string) {
   const r = setVisible(items.value, id, !it.vis);
   batch(() => {
     items.value = r.items;
-    limitNotice.value = r.limited ? id : null;
+    limitAsk.value = r.limited ? id : null;
   });
 }
 
@@ -495,7 +540,7 @@ export function select(id: string) {
     selectedId.value = id;
     laneTrack.value = null;
     hiddenTogether = [];
-    limitNotice.value = null;
+    limitAsk.value = null;
     picker.value = null;
   });
 }
@@ -546,7 +591,7 @@ export function toggleAllVisible() {
     for (const id of (back.length ? back : all.map((x) => x.id)).slice(0, SHOW_LIMIT)) next = setVisible(next, id, true).items;
     items.value = next;
   }
-  limitNotice.value = null;
+  limitAsk.value = null;
 }
 
 export function applyAll(id: string) {
@@ -577,6 +622,7 @@ export function moveTrack(id: string, to: number) {
 export function remove(id: string) {
   batch(() => {
     items.value = removeTrack(items.value, id);
+    skippedCount.value = 0;
     ticked.value = ticked.value.filter((x) => x !== id);
     if (selectedId.value === id) selectedId.value = items.value[0]?.id ?? null;
     if (page.value.kind === 'details' && page.value.id === id) page.value = { kind: 'tracks' };
@@ -599,10 +645,7 @@ export function endSelect() {
     selecting.value = false;
     ticked.value = [];
     reorderNote.value = '';
-    const c = comboAsk.value;
-    if (c?.kind === 'apart') comboAsk.value = null;
-    // Still worth checking, but nothing is ticked to combine anyway.
-    else if (c?.kind === 'zone' && c.ids) comboAsk.value = { ...c, ids: null };
+    ticksMoved();
   });
 }
 
@@ -618,10 +661,7 @@ export function tickAll() {
 function setTicks(ids: string[]) {
   batch(() => {
     ticked.value = ids;
-    // What Combine ran into was about the tracks ticked before: the time zone is still worth checking.
-    const c = comboAsk.value;
-    if (c?.kind === 'apart') comboAsk.value = null;
-    else if (c?.kind === 'zone' && c.ids) comboAsk.value = { ...c, ids: null };
+    ticksMoved();
   });
 }
 
@@ -632,6 +672,7 @@ export function removeTicked() {
   if (ids.length === items.value.length) { clearAll(); return; }
   batch(() => {
     items.value = removeTracks(items.value, ids);
+    skippedCount.value = 0;
     if (selectedId.value && ids.includes(selectedId.value)) selectedId.value = items.value[0]?.id ?? null;
     if (page.value.kind === 'details' && ids.includes(page.value.id)) page.value = { kind: 'tracks' };
     endSelect();
@@ -666,13 +707,13 @@ function combinedName(ids: readonly string[]): string {
  * whose time zone may be wrong, or the same recording twice, stops it with a
  * notice. Logs far apart for most of their shared time may not be one trip:
  * that asks before the combined track is added. Returns the combined track's
- * letter once it is added, else null.
+ * id once it is added, else null.
  */
 export function combineTicked(): string | null {
   return combineIds(ticked.value, false);
 }
 
-/** "Combine anyway" on the time zone notice: combines the tracks it was about, their clocks as they are. Returns the letter, else null. */
+/** "Combine anyway" on the time zone notice: combines the tracks it was about, their clocks as they are. Returns the combined track's id, else null. */
 export function confirmZone(): string | null {
   const n = comboNotice.value;
   return n?.kind === 'zone' && n.ids ? combineIds(n.ids, true) : null;
@@ -685,18 +726,18 @@ function combineIds(ids: string[], zoneChecked: boolean): string | null {
   // Of three tracks, the two that are one recording.
   const pair = (a: number, b: number): [string, string] | null => (its.length > 2 ? [its[a].id, its[b].id] : null);
   if (!c.ok) {
-    if (c.reason === 'zone') comboAsk.value = { kind: 'zone', id: its[c.log].id, ids: c.overlap ? [...ids] : null, none: !c.overlap };
-    else if (c.reason === 'duplicate') comboAsk.value = { kind: 'duplicate', pair: pair(c.a, c.b) };
+    if (c.reason === 'zone') comboAsk.value = { kind: 'zone', id: its[c.log].id, clock: its[c.log].track.clock, ids: c.overlap ? [...ids] : null, none: !c.overlap };
+    else if (c.reason === 'duplicate') comboAsk.value = { kind: 'duplicate', ids: [...ids], pair: pair(c.a, c.b) };
     return null;
   }
   if (items.value.length >= LOAD_LIMIT) { comboAsk.value = { kind: 'full' }; return null; }
   const r = combineTracks(its.map((x) => x.track), { name: combinedName(its.map((x) => x.id)) });
-  if (!r.ok) { comboAsk.value = r.reason === 'duplicate' ? { kind: 'duplicate', pair: pair(r.a, r.b) } : { kind: r.reason === 'tooLong' ? 'tooLong' : 'empty' }; return null; }
+  if (!r.ok) { comboAsk.value = r.reason === 'duplicate' ? { kind: 'duplicate', ids: [...ids], pair: pair(r.a, r.b) } : { kind: r.reason === 'tooLong' ? 'tooLong' : 'empty', ids: [...ids] }; return null; }
   if (r.apart) { comboAsk.value = { kind: 'apart', track: r.track, ids }; return null; }
   return addCombo(r.track, ids);
 }
 
-/** "Combine anyway": adds the combined track held back by the "not the same trip?" question. Returns its letter, else null. */
+/** "Combine anyway": adds the combined track held back by the "not the same trip?" question. Returns its id, else null. */
 export function confirmApart(): string | null {
   const n = comboNotice.value;
   return n?.kind === 'apart' ? addCombo(n.track, n.ids) : null;
@@ -706,6 +747,7 @@ function addCombo(track: ComboTrack, ids: string[]): string | null {
   const r = addCombined(items.value, track, ids);
   if (!r.id) { comboAsk.value = { kind: 'full' }; return null; }
   const id = r.id;
+  const shown = !!r.items.find((x) => x.id === id)?.vis;
   batch(() => {
     items.value = r.items;
     selecting.value = false;
@@ -714,9 +756,9 @@ function addCombo(track: ComboTrack, ids: string[]): string | null {
     // Like a newly loaded track: selected, open in the list, and in view. Added hidden because three other
     // tracks already show, its row says so, as when its eye is pressed.
     select(id);
-    if (!r.items.find((x) => x.id === id)?.vis) limitNotice.value = id;
+    if (!shown) limitAsk.value = id;
     reveal.value = id;
-    fitOwed.value = true;
+    if (shown) fitOwed.value = true;
     cursorT.value = null;
   });
   return id;
@@ -792,7 +834,8 @@ export function setClock(id: string, z: ZoneSel) {
   };
   batch(() => {
     items.value = items.value.map((x) => (x.id === id ? { ...x, track } : x));
-    if (cursorT.value !== null && selectedId.value === id) cursorT.value += delta;
+    // The cursor's time is in the clock of the selected track while that one is shown; else in a shown track's.
+    if (cursorT.value !== null && selectedId.value === id && it.vis) cursorT.value += delta;
   });
 }
 
@@ -824,9 +867,13 @@ export function setSpeedUnit(id: string, unit: SpeedUnit) {
   items.value = replaceTrack(items.value, id, track);
 }
 
-/** Removes the cursor, or the picked point, which closes the fix card on the map. */
+/**
+ * Removes the cursor, or the picked point, which closes the fix card on the map. Playback stops with it: left
+ * playing, it would start again from the beginning at once, the card still there.
+ */
 export function clearCursor() {
   batch(() => {
+    playing.value = false;
     cursorT.value = null;
     pickedPoint.value = null;
   });
@@ -844,16 +891,18 @@ export function clearAll() {
     timelineView.value = null;
     laneTrack.value = null;
     hiddenTogether = [];
-    limitNotice.value = null;
+    limitAsk.value = null;
     loadErrors.value = [];
     lastLoad.value = [];
     dismissed.value = new Set();
     skippedCount.value = 0;
+    playing.value = false;
     cursorT.value = null;
     pickedPoint.value = null;
     selecting.value = false;
     ticked.value = [];
     comboAsk.value = null;
+    reorderNote.value = '';
   });
 }
 
@@ -875,12 +924,14 @@ export function resetForTests() {
     clockPicker.value = null;
     timelineView.value = null;
     laneTrack.value = null;
-    limitNotice.value = null;
+    limitAsk.value = null;
     loadErrors.value = [];
     lastLoad.value = [];
     dismissed.value = new Set();
     sampleProgress.value = null;
     skippedCount.value = 0;
+    playing.value = false;
+    scrubbing.value = false;
     cursorT.value = null;
     pickedPoint.value = null;
     selecting.value = false;

@@ -114,7 +114,8 @@ export function Tooltip() {
   // All of the second's readings, or (very many of them) the ones listed out of how many.
   const readingsText = more > 0 ? t('inspect.readingsSome', { shown: rd.length, n: fmtNum(total, loc, 0, 0) }) : t('inspect.readings', { n: total });
 
-  const others = ct === null ? [] : S.visible.value.filter((x) => x.id !== sel.id).flatMap((x) => {
+  // The other shown tracks that have times: a log without them has no fix at any moment, near or far.
+  const others = ct === null ? [] : S.timedVisible.value.filter((x) => x.id !== sel.id).flatMap((x) => {
     // A track with no fix near this moment (in a gap, or before or after it) says so, rather than showing a fix far away.
     const at = S.trackTime(x.id, ct);
     if (!hasFixNear(x.track, at)) return [{ id: x.id, item: x, text: t('inspect.noFix') }];
@@ -127,7 +128,7 @@ export function Tooltip() {
   const left = xy.x + 22 + W > vw - 16 ? xy.x - 22 - W : xy.x + 22;
   const source = sel.track.format === 'nmea'
     ? (f.line === f.lineEnd ? t('inspect.line', { a: f.line }) : t('inspect.lines', { a: f.line, b: f.lineEnd }))
-    : t('inspect.point', { a: f.i + 1, line: f.line });
+    : t(sel.track.timeless ? 'inspect.pointPlain' : 'inspect.point', { a: f.i + 1, line: f.line });
 
   return (
     <div class="tooltip" ref={card} data-x={Math.round(xy.x)} data-y={Math.round(xy.y)} style={{ left: `${left}px`, top: `${Math.max(12, xy.y - 40)}px`, width: `${W}px` }} role="status" aria-live="off">
@@ -148,6 +149,7 @@ export function Tooltip() {
                 {asHalo && (
                   <span class="tip-halo" title={t('inspect.haloHere')}>
                     <svg width="20" height="16" viewBox="0 0 20 16" aria-hidden="true">
+                      {S.sampleGround.value && <rect width="20" height="16" rx="4" fill={S.sampleGround.value} />}
                       <path d="M4 8H16" stroke={look.haloStyle.color} stroke-opacity={Math.min(1, look.haloStyle.opacity * 2.4)} stroke-width={6.5 + look.haloWidth * 0.35} stroke-linecap="round" />
                       <path d="M4 8H16" stroke={look.casing} stroke-width="4.2" stroke-linecap="round" />
                       <path d="M4 8H16" stroke={look.line} stroke-width="2.6" stroke-linecap="round" />

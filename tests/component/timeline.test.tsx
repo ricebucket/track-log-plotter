@@ -5,7 +5,7 @@
 // after a hidden tab, the keyboard and screen readers' steps across a gap, and
 // the timeline with every track hidden.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/preact';
+import { act, fireEvent, render, screen, within } from '@testing-library/preact';
 import { effect } from '@preact/signals';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -259,6 +259,24 @@ describe('timeline lanes', () => {
   });
 });
 
+describe('the pointer over the lanes', () => {
+  it('moves the cursor as it hovers, but not while a button is held from a drag begun elsewhere', async () => {
+    // Dragging the map down across the timeline moved the cursor, and the fix card with it, to the time under the pointer.
+    S.addLoaded([load('central-park-loop.nmea')]);
+    render(<App Map={NoMap} />);
+    sizeLanes();
+    const at = S.items.value[0].track.cols.t[300];
+    act(() => { S.cursorT.value = at; });
+    const lanes = document.querySelector('.tl-lanes')!;
+    fireEvent.pointerMove(lanes, { pointerType: 'mouse', buttons: 1, clientX: xAt(0.8), clientY: 20, pointerId: 1 });
+    await frame();
+    expect(S.cursorT.value).toBe(at);
+    fireEvent.pointerMove(lanes, { pointerType: 'mouse', buttons: 0, clientX: xAt(0.8), clientY: 20, pointerId: 1 });
+    await frame();
+    expect(S.cursorT.value).not.toBe(at);
+  });
+});
+
 describe('playback', () => {
   it('goes on from where it was after the tab was hidden, instead of leaping ahead', () => {
     const frames: FrameRequestCallback[] = [];
@@ -275,6 +293,27 @@ describe('playback', () => {
     const moved = S.cursorT.value! - c.t[100];
     expect(moved).toBeGreaterThan(0);
     expect(moved).toBeLessThan(60_000);
+  });
+});
+
+describe('playback and the fix card', () => {
+  it('stops when the card is closed, and when the timeline is minimized', () => {
+    // Closing the card removed the cursor while it went on playing: it started again from the beginning, the card
+    // still there and the button still saying Pause.
+    S.addLoaded([load('central-park-loop.nmea')]);
+    render(<App Map={NoMap} />);
+    const at = S.items.value[0].track.cols.t[300];
+    act(() => { S.cursorT.value = at; tipXY.value = { x: 400, y: 300 }; });
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    expect(S.playing.value).toBe(true);
+    fireEvent.click(within(document.querySelector('.tooltip') as HTMLElement).getByRole('button', { name: 'Close' }));
+    expect([S.playing.value, S.cursorT.value]).toEqual([false, null]);
+    expect(screen.getByRole('button', { name: 'Play' })).toBeTruthy();
+    // Minimized, the pane takes its Pause button with it: nothing goes on playing unseen.
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    expect(S.playing.value).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize the timeline' }));
+    expect(S.playing.value).toBe(false);
   });
 });
 

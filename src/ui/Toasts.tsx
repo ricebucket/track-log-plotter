@@ -19,9 +19,10 @@ export function Toasts() {
       {mapFailed.value && <div class="toast is-error" role="alert"><IconWarn size={16} /><span>{t('toast.noMap')}</span></div>}
       <ExportToast />
       {n && (
-        <div class="toast" role="status">
+        <div class="toast" role="status" data-load>
           <IconWarn size={16} />
-          <span>{t('toast.problems', { file: S.nameOf(n.id), n: n.problems })}</span>
+          {/* No count here: the track's properties, a press away, list each problem by kind. */}
+          <span>{t('toast.problems', { file: S.nameOf(n.id) })}</span>
           <button type="button" class="btn-amber" onClick={() => S.openDetails(n.id)}>{t('toast.showDetails')}</button>
           <button type="button" class="icon-btn" aria-label={t('common.dismiss')} title={t('common.dismiss')} onClick={S.dismissLoadNotice}><IconClose size={14} /></button>
         </div>

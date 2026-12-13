@@ -71,7 +71,7 @@ export const BASEMAPS: Record<BasemapId, Basemap> = {
     thumb: { land: '#4a5a3e', water: '#1f3247', park: '#3d5733', road: '#8a8c86' },
   },
   hybrid: {
-    id: 'hybrid', provider: 'Esri World Imagery + labels', attribution: ESRI_ATTR, vector: false,
+    id: 'hybrid', provider: 'Esri World Imagery', attribution: ESRI_ATTR, vector: false,
     style: raster('esri', ESRI_IMAGERY, ESRI_ATTR, 19, { id: 'esri-labels', tiles: ESRI_LABELS, maxzoom: 19 }),
     thumb: { land: '#4a5a3e', water: '#1f3247', park: '#3d5733', road: '#d8d2bd' },
   },

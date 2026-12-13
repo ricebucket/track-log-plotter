@@ -44,6 +44,12 @@ describe('time zones', () => {
     for (let i = 1; i < sorted.length; i++) expect(sorted[i].minutes).toBeGreaterThanOrEqual(sorted[i - 1].minutes);
   });
 
+  it('lists the zones with today\'s offsets when it is given no time', () => {
+    // A log without times handed the list its missing first time: formatting it threw, and the panel went with it.
+    expect(offsetLabel(NaN, 'utc')).toBe('UTC');
+    expect(searchZones('london', NaN).map((z) => z.id)).toContain('Europe/London');
+  });
+
   it('names places as they are called now, and finds them by either name', () => {
     // Chromium (and Node) list these zones under the place's old name: Asia/Calcutta, Europe/Kiev…
     // A few of the renamed zones (the list is in zones.ts).

@@ -27,7 +27,7 @@ function ClockZone({ item }: { item: TrackItem }) {
   const open = S.clockPicker.value === item.id;
   useEffect(() => () => { if (S.clockPicker.peek() === item.id) S.clockPicker.value = null; }, [item.id]);
   const label = z === 'local' ? t('clock.local', { zone: zoneCity(localZoneId()), offset: offsetLabel(t0, 'local') })
-    : z === 'utc' ? 'UTC' : `${zoneCity(z)} (${offsetLabel(t0, z)})`;
+    : z === 'utc' ? 'UTC' : t('label.paren', { a: zoneCity(z), b: offsetLabel(t0, z) });
   return (
     <section class="details-sec" aria-labelledby="d-clock">
       <h3 id="d-clock">{t('details.clock')}</h3>
@@ -109,7 +109,7 @@ export function Details({ id }: { id: string }) {
     [t('stat.distance'), `${fmtDistance(st.distanceM, u, loc)} ${km}`, explain.distance()],
   ] : [
     [t('details.date'), multiDay ? `${fmtDate(st.start, z, loc)} – ${fmtDate(st.end, z, loc)}` : fmtDate(st.start, z, loc), null],
-    [t('details.time'), `${clock(st.start, z, loc)} – ${clock(st.end, z, loc)} (${offsetLabel(st.start, z)})`, null],
+    [t('details.time'), t('label.paren', { a: `${clock(st.start, z, loc)} – ${clock(st.end, z, loc)}`, b: offsetLabel(st.start, z) }), null],
     [t('details.duration'), fmtDuration(st.durationS), explain.duration()],
     [t('stat.moving'), fmtDuration(st.movingS), explain.moving()],
     [t('stat.distance'), `${fmtDistance(st.distanceM, u, loc)} ${km}`, explain.distance()],
@@ -118,7 +118,8 @@ export function Details({ id }: { id: string }) {
   ];
   if (st.climbM !== null) rows.push([t('stat.climb'), `${fmtEle(st.climbM, u, loc)} ${unitOf('ele')}`, explain.climb()]);
   if (st.minEle !== null && st.maxEle !== null) rows.push([t('stat.eleRange'), `${fmtEle(st.minEle, u, loc)}–${fmtEle(st.maxEle, u, loc)} ${unitOf('ele')}`, explain.eleRange()]);
-  rows.push(tr.timeless ? [t('details.fixes'), fmtNum(tr.cols.n, loc, 0, 0), null]
+  // Nothing was measured at the points of a log without times (a planned route, say): points, not fixes.
+  rows.push(tr.timeless ? [t('details.points'), fmtNum(tr.cols.n, loc, 0, 0), null]
     : [t('details.fixes'), t('details.fixesValue', { n: fmtNum(tr.cols.n, loc, 0, 0), every: fmtNum(st.intervalS, loc, 1, 0) }), explain.interval()]);
   if (st.medianHdop !== null) rows.push([t('stat.medianHdop'), fmtNum(st.medianHdop, loc, 1, 1) + (tr.derived.hdopRelative ? t('measure.relativeSuffix') : ''), explain.medianHdop()]);
   if (st.medianSats !== null) rows.push([t('stat.medianSats'), fmtNum(st.medianSats, loc, 0, 0), explain.medianSats()]);
@@ -238,7 +239,7 @@ function CombinedSections({ track, names, titles }: { track: ComboTrack; names: 
               <SourceBadge k={k} />
               <span class="combo-log">
                 <span class="combo-file">{titles[k]}</span>
-                <span class="combo-sub">{[formatName(s.track.format), t('details.fixesValue', { n: fmtNum(s.track.cols.n, loc, 0, 0), every: fmtNum(s.track.derived.stats.intervalS, loc, 1, 0) })].join(' · ')}</span>
+                <span class="combo-sub">{[formatName(s.track.format), t('details.sourceFixes', { n: fmtNum(s.track.cols.n, loc, 0, 0), every: fmtNum(s.track.derived.stats.intervalS, loc, 1, 0) })].join(' · ')}</span>
               </span>
             </li>
           ))}

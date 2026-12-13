@@ -37,6 +37,7 @@ export const explain = {
   ellipsoid: () => t('computed.ellipsoid'),
   hdopRelative: () => t('computed.hdopRelative'),
   shares: () => t('computed.shares'),
+  sharesPoints: () => t('computed.sharesPoints'),
   accel: () => t('computed.accel'),
   steps: () => t('computed.steps'),
   stepsEven: (s: { edges: number[] }) => t('computed.stepsEven', { top: `${fmtNum(s.edges[0] * (s.edges.length + 1), locale.value, 1, 0)} ${unitOf('speed')}`, running: `${fmtSpeed(RUNNING_KMH, units.value, locale.value, 0)} ${unitOf('speed')}` }),

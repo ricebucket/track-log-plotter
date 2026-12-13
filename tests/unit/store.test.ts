@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as S from '../../src/state/store';
 import { LOAD_LIMIT } from '../../src/state/logic';
-import { load } from '../helpers/fixtures';
+import { fixture, load } from '../helpers/fixtures';
 import { idOf } from '../helpers/letters';
 
 beforeEach(() => S.resetForTests());
@@ -49,6 +49,64 @@ describe('store', () => {
     expect(delta).toBe(-9 * 3600_000);
     expect(after.motion!.t[0] - before.motion!.t[0]).toBe(delta);
     expect(after.motion!.t[3599] - before.motion!.t[3599]).toBe(delta);
+  });
+
+  it('moves the cursor with a file\'s time zone only while that track is the timeline\'s own', () => {
+    // The cursor's time belongs to the shown tracks. It was moved with the selected track even while that one was
+    // hidden, which put it hours away from every track on the timeline.
+    S.addLoaded([load('central-park-loop.nmea'), load('roosevelt-island-run.csv')]);
+    S.toggleVisible(idOf('B'));
+    S.select(idOf('B'));
+    const at = S.items.value[0].track.cols.t[10];
+    S.cursorT.value = at;
+    S.setClock(idOf('B'), 'Asia/Tokyo');
+    expect(S.cursorT.value).toBe(at);
+    // Shown and selected, its clock is the timeline's: the cursor stays on its fix.
+    S.toggleVisible(idOf('B'));
+    const fix = S.items.value[1].track.cols.t[10];
+    S.cursorT.value = fix;
+    S.setClock(idOf('B'), 'utc');
+    expect(S.cursorT.value).toBe(S.items.value[1].track.cols.t[10]);
+    expect(S.cursorT.value).not.toBe(fix);
+  });
+
+  it('says three tracks are showing only while they are', () => {
+    // The row's notice stayed after one of the three was removed.
+    S.addLoaded([load('central-park-loop.nmea'), load('roosevelt-island-run.gpx'), load('lower-manhattan-walk.gpx'), load('hudson-overnight.gpx')]);
+    S.toggleVisible(idOf('D'));
+    expect([S.items.value[3].vis, S.limitNotice.value]).toEqual([false, idOf('D')]);
+    S.remove(idOf('A'));
+    expect(S.limitNotice.value).toBeNull();
+  });
+
+  it('owes the map a fit for a track added shown, not for one added hidden', () => {
+    // A fourth file, added hidden, made the map fit the three already shown again: the view moved for nothing new.
+    S.addLoaded([load('central-park-loop.nmea'), load('roosevelt-island-run.gpx'), load('lower-manhattan-walk.gpx')]);
+    expect(S.fitOwed.value).toBe(true);
+    S.fitOwed.value = false;
+    S.addLoaded([load('hudson-overnight.gpx')]);
+    expect([S.items.value[3].vis, S.fitOwed.value]).toEqual([false, false]);
+  });
+
+  it('counts the files turned away at the limit over loads that overlap, starts over with a new load, and forgets them once there is room', async () => {
+    // Each load overwrote the count, and the notice stayed after tracks were removed.
+    const text = fixture('roosevelt-island-run.gpx');
+    const file = (k: number) => new File([text], `run-${k}.gpx`);
+    S.addLoaded(Array.from({ length: LOAD_LIMIT }, () => load('roosevelt-island-run.gpx')));
+    await Promise.all([S.openFiles([file(1), file(2)]), S.openFiles([file(3)])]);
+    expect(S.skippedCount.value).toBe(3);
+    await S.openFiles([file(4)]);
+    expect(S.skippedCount.value).toBe(1);
+    S.remove(idOf('A'));
+    expect(S.skippedCount.value).toBe(0);
+  });
+
+  it('forgets what moving a track last said when every track is removed', () => {
+    S.addLoaded([load('central-park-loop.nmea'), load('roosevelt-island-run.gpx')]);
+    S.moveTrack(idOf('B'), 0);
+    expect(S.reorderNote.value).not.toBe('');
+    S.clearAll();
+    expect(S.reorderNote.value).toBe('');
   });
 
   it('closes the fix card by removing the cursor', () => {

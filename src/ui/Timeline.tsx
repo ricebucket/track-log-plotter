@@ -51,9 +51,14 @@ const ZONE_NAME_ROOM = 318;
 /** Below this much room the gaps close up further (the compact header's buttons need about 284 px with them). */
 const TIGHTEST_ROOM = 300;
 
+/** Where a fix keeps each measure's value: listed for every measure, so a new one can't be left to another's. */
+const FIX_FIELD: Record<MeasureKey, 'kmh' | 'ele' | 'grade' | 'hdop' | 'hacc' | 'vacc' | 'sats' | 'fixq' | 'accel' | 'hr' | 'steps'> = {
+  speed: 'kmh', ele: 'ele', grade: 'grade', hdop: 'hdop', hacc: 'hacc', vacc: 'vacc', sats: 'sats', fix: 'fixq', accel: 'accel', hr: 'hr', steps: 'steps',
+};
+
 /** A fix's value of a measure, as text, for a lane label. */
 function fixValue(key: MeasureKey, f: FixInfo): string {
-  const v = key === 'speed' ? f.kmh : key === 'ele' ? f.ele : key === 'grade' ? f.grade : key === 'hdop' ? f.hdop : key === 'sats' ? f.sats : key === 'fix' ? f.fixq : f.accel;
+  const v = f[FIX_FIELD[key]];
   return Number.isFinite(v) && !(key === 'fix' && v <= 0) ? valueText(key, v) : '–';
 }
 
@@ -323,7 +328,10 @@ export function Timeline() {
   const refId = vis.find((x) => x.id === sel?.id)?.id ?? vis[0]?.id;
   const anyShifted = vis.some((x) => (offsets[x.id] ?? 0) !== 0);
   const lanesRef = useRef<HTMLDivElement>(null);
-  const [playing, setPlaying] = useState(false);
+  // Whether it plays is the store's to keep (the map and the fix card go by it); it stops when this pane goes.
+  const playing = S.playing.value;
+  const setPlaying = (on: boolean) => { S.playing.value = on; };
+  useEffect(() => () => { S.playing.value = false; }, []);
   const cursor = S.cursorT.value ?? t0;
   // Zoomed in, with the point picked on the map outside the zoomed part: a button brings it back into view.
   const ct = S.cursorT.value;
@@ -494,6 +502,8 @@ export function Timeline() {
       }
       return;
     }
+    // A mouse button held with no drag begun here: a drag that began elsewhere (on the map, say) is passing over.
+    if (e.pointerType === 'mouse' && e.buttons) return;
     if (e.pointerType !== 'mouse' && !(e.buttons & 1)) return;
     // During playback, hovering leaves the cursor alone; a click still moves it.
     if (playing && e.pointerType === 'mouse') return;
@@ -685,9 +695,13 @@ export function Timeline() {
         )}
       </div>
       <div class="tl-ticks" style={{ marginLeft: `${LW}px` }} aria-hidden="true">
-        {!none && tickMarks.map((tk) => (
-          <span key={tk.t} class={tk.date ? 'tick-date' : undefined} style={{ left: `${((tk.t - t0) / Math.max(1, t1 - t0)) * 100}%` }}>{tk.text}</span>
-        ))}
+        {!none && tickMarks.map((tk) => {
+          const f = (tk.t - t0) / Math.max(1, t1 - t0);
+          // A label is centred on its tick. Too near the right end for half of it (about 7 px a character), it ends
+          // at its tick instead: centred there it ran out of the pane, and on a phone off the screen.
+          const atEnd = (1 - f) * tickW < tk.text.length * 3.5;
+          return <span key={tk.t} class={`${tk.date ? 'tick-date' : ''}${atEnd ? ' tick-end' : ''}` || undefined} style={{ left: `${f * 100}%` }}>{tk.text}</span>;
+        })}
       </div>
     </section>
   );

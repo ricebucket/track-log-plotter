@@ -341,6 +341,8 @@ export function Legend({ item }: { item: TrackItem }) {
   const shares = timeShares(item.track, scale);
   const casing = S.dark.value ? CASING.dark : CASING.light;
   const why = measureHint(item, key, scale);
+  // What the percentages are: shares of the track's time; of its points, for a log without times.
+  const sharesOf = item.track.timeless ? explain.sharesPoints() : explain.shares();
   // The heading above names the measure; the calculator explains the steps and the percentages.
   return (
     <div class="legend">
@@ -355,7 +357,7 @@ export function Legend({ item }: { item: TrackItem }) {
             <span class="mono muted">{fmtPercent(shares[i] ?? 0, S.locale.value)}</span>
           </div>
         ))}
-        <span class="legend-why"><Computed text={why ? sentences(why, explain.shares()) : explain.shares()} /></span>
+        <span class="legend-why"><Computed text={why ? sentences(why, sharesOf) : sharesOf} /></span>
       </div>
     </div>
   );
@@ -370,7 +372,8 @@ export function measureHint(item: TrackItem, key: MeasureKey, scale: Scale): str
     return item.track.derived.speedFromFile ? steps : sentences(explain.speedDerived(item.track), steps);
   }
   if (key === 'ele' || key === 'hr' || key === 'steps') return explain.steps();
-  if (key === 'accel') return sentences(explain.accel(), explain.steps());
+  // Acceleration's steps are fixed, unlike those chosen from the shown tracks.
+  if (key === 'accel') return explain.accel();
   return null;
 }
 
@@ -383,6 +386,7 @@ export function HaloKey({ item }: { item: TrackItem }) {
   const hs = haloStyle(item.fam, S.dark.value, S.single.value);
   const line = palette(item.fam, 'none', S.dark.value, S.single.value)[0];
   const casing = S.dark.value ? CASING.dark : CASING.light;
+  const ground = S.sampleGround.value;
   return (
     <div class="halo-key">
       <span class="muted small">{t(`halo.hint.${key}${scale.relative ? 'Relative' : ''}`)}{(() => { const why = measureHint(item, key, scale); return why ? <Computed text={why} /> : null; })()}</span>
@@ -390,6 +394,7 @@ export function HaloKey({ item }: { item: TrackItem }) {
         {labels.map((lb, i) => (
           <div key={i} class="halo-step">
             <svg width="100%" height="30" viewBox="0 0 54 30" aria-hidden="true">
+              {ground && <rect x="1" y="1" width="52" height="28" rx="8" fill={ground} />}
               <path d="M13 15H41" stroke={hs.color} stroke-opacity={Math.min(1, hs.opacity * 1.6)} stroke-width={3.6 + ex[i] * 0.9} stroke-linecap="round" />
               <path d="M13 15H41" stroke={casing} stroke-width="6.2" stroke-linecap="round" />
               <path d="M13 15H41" stroke={line} stroke-width="3.6" stroke-linecap="round" />

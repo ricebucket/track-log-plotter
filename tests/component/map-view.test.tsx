@@ -12,7 +12,7 @@ import { MapView, STYLE_WAIT_MS } from '../../src/map/MapView';
 import { BASEMAPS, PLAIN, ZH_LABEL, basemapFailed, plainStyle } from '../../src/map/basemaps';
 import { MapTools } from '../../src/ui/MapTools';
 import * as S from '../../src/state/store';
-import { tipXY } from '../../src/map/bridge';
+import { CLICK_WAIT_MS, tipXY } from '../../src/map/bridge';
 import { NARROW } from '../../src/ui/hooks';
 import { parseText } from '../../src/parse/index';
 import type { LoadedTrack } from '../../src/model/types';
@@ -129,6 +129,8 @@ const BASE = [
 
 /** Runs the animation frames asked for: happy-dom runs them on setImmediate, so one tick does. */
 const frame = () => act(() => new Promise<void>((r) => setImmediate(r)));
+/** Past the wait in which a second click off the tracks would make a double-click. */
+const clickWait = () => act(() => new Promise<void>((r) => setTimeout(r, CLICK_WAIT_MS + 40)));
 /** A feature of the track that shows this letter. */
 const f = (letter: string): Feature => ({ properties: { id: idOf(letter) } });
 const at = (tr: LoadedTrack, i: number) => ({ point: { x: 300, y: 300 }, lngLat: { lat: tr.cols.lat[i], lng: tr.cols.lon[i] } });
@@ -499,7 +501,7 @@ describe("when the basemap's style can't load", () => {
     // A plain background has no labels to put in Chinese: it stays, and the notice reads in Chinese.
     act(() => { S.lang.value = 'zh'; });
     expect(map.styles).toHaveLength(1);
-    expect(notice()?.textContent).toContain('底图无法加载');
+    expect(notice()?.textContent).toContain('底图无法载入');
     act(() => { S.basemap.value = 'osm'; });
     expect(notice()).toBeNull();
     expect(map.styles).toEqual([plainStyle(false), BASEMAPS.osm.style]);
@@ -545,17 +547,52 @@ describe('raw data on the map', () => {
     expect([S.scrubbing.value, held]).toEqual([true, true]);
     await frame();
     expect(S.pickedPoint.value).toEqual({ id: idOf('B'), i: 1 });
-    act(() => map.fire('mousemove', at(b, 3)));
+    act(() => map.fire('mousemove', { ...at(b, 3), originalEvent: { buttons: 1 } }));
     await frame();
     expect(S.pickedPoint.value).toEqual({ id: idOf('B'), i: 3 });
     expect(dots(map)).toEqual([['B', 3]]);
     act(() => { window.dispatchEvent(new MouseEvent('mouseup')); });
     expect(S.scrubbing.value).toBe(false);
-    // A click off the tracks closes the card.
+    // A release that never arrives (another window took it): the drag ends at the first move with no button held,
+    // or when the window loses the focus. It went on following the pointer with nothing held.
+    act(() => map.fire('mousedown', { ...at(b, 1), originalEvent: { button: 0 }, preventDefault: () => {} }));
+    await frame();
+    act(() => map.fire('mousemove', { ...at(b, 3), originalEvent: { buttons: 0 } }));
+    await frame();
+    expect([S.scrubbing.value, S.pickedPoint.value]).toEqual([false, { id: idOf('B'), i: 1 }]);
+    act(() => map.fire('mousedown', { ...at(b, 2), originalEvent: { button: 0 }, preventDefault: () => {} }));
+    act(() => { window.dispatchEvent(new Event('blur')); });
+    expect(S.scrubbing.value).toBe(false);
+    // A click off the tracks closes the card, after the wait in which a second click would make it a double-click.
     map.under = {};
     act(() => map.fire('click', { point: { x: 10, y: 10 } }));
+    expect(S.pickedPoint.value).not.toBeNull();
+    await clickWait();
     expect([S.pickedPoint.value, tipXY.value]).toEqual([null, null]);
     expect(dots(map)).toEqual([]);
+  });
+
+  it('leaves the fix card alone on a double-click off the tracks, which zooms the map, and on any click there while it plays', async () => {
+    // A double-click to zoom in is two clicks: the first one closed the card. And during playback a click off the
+    // tracks removed the cursor, so playback started again from the beginning.
+    S.addLoaded([load('central-park-loop.nmea')]);
+    const map = await mount();
+    const moment = S.items.value[0].track.cols.t[300];
+    const off = { point: { x: 10, y: 10 } };
+    map.under = {};
+    act(() => { S.cursorT.value = moment; });
+    act(() => { map.fire('click', off); map.fire('click', off); });
+    await clickWait();
+    expect(S.cursorT.value).toBe(moment);
+    // One click closes it, as before.
+    act(() => map.fire('click', off));
+    await clickWait();
+    expect(S.cursorT.value).toBeNull();
+    // Playing: nothing, however long after.
+    act(() => { S.cursorT.value = moment; S.playing.value = true; });
+    act(() => map.fire('click', off));
+    await clickWait();
+    expect([S.cursorT.value, S.playing.value]).toEqual([moment, true]);
   });
 
   it("gives the timeline's moment back the card: a click on a timed track, after a point of a log without times", async () => {

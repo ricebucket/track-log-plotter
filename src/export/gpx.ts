@@ -4,6 +4,7 @@
 // See docs/EXPORT.md.
 import type { LoadedTrack } from '../model/types';
 import { dec, esc, isoUtc } from './format';
+import { holdsSpeed } from './rules';
 
 /** Fixes per piece of text: between pieces the page gets a moment, and the progress moves on. */
 export const PIECE = 4096;
@@ -14,17 +15,22 @@ const HEAD = '<?xml version="1.0" encoding="UTF-8"?>\n'
   + ' xsi:schemaLocation="http://www.topografix.com/GPX/1/1 https://www.topografix.com/GPX/1/1/gpx.xsd'
   + ' http://www.garmin.com/xmlschemas/TrackPointExtension/v2 https://www8.garmin.com/xmlschemas/TrackPointExtensionv2.xsd">\n';
 
-/** A longitude as GPX 1.1 allows it (from −180 up to, not including, 180): 180° is written as −180°, the same meridian. */
-const lonText = (lon: number) => dec(lon === 180 ? -180 : lon, 8);
+/**
+ * A longitude as GPX 1.1 allows it (from −180 up to, not including, 180): 180° is written as −180°, the same meridian.
+ * Decided on the text written, so one a hair under 180° that rounds to it in the decimals kept goes the same way.
+ */
+const lonText = (lon: number) => { const s = dec(lon, 8); return s === '180' ? '-180' : s; };
 
 /**
  * The GPX text of a track, piece by piece, each with how far it has come (0 to 1). `name` is the name the file
- * gives the track: the name shown in the app.
+ * gives the track: the name shown in the app. `desc`: what the file says of itself, if anything (that the log gave no
+ * dates, see withoutDates).
  */
-export function* gpxText(track: LoadedTrack, name: string): Generator<[string, number]> {
+export function* gpxText(track: LoadedTrack, name: string, desc = ''): Generator<[string, number]> {
   const c = track.cols, n = c.n;
   const title = esc(name);
-  let head = `${HEAD}<metadata><name>${title}</name></metadata>\n`;
+  const speeds = holdsSpeed(track);
+  let head = `${HEAD}<metadata><name>${title}</name>${desc ? `<desc>${esc(desc)}</desc>` : ''}</metadata>\n`;
   // Button presses, before the track as GPX orders them; one the file gave no name is named by its number, as on the map.
   for (const f of track.flags) {
     head += `<wpt lat="${dec(f.lat, 8)}" lon="${lonText(f.lon)}">${Number.isFinite(f.t) ? `<time>${isoUtc(f.t)}</time>` : ''}<name>${esc(f.name ?? `#${f.n}`)}</name></wpt>\n`;
@@ -50,11 +56,11 @@ export function* gpxText(track: LoadedTrack, name: string): Generator<[string, n
     const h = hdop[i]; if (h - h === 0) p += `<hdop>${dec(h, 3)}</hdop>`;
     const v = vdop[i]; if (v - v === 0) p += `<vdop>${dec(v, 3)}</vdop>`;
     const pd = pdop[i]; if (pd - pd === 0) p += `<pdop>${dec(pd, 3)}</pdop>`;
-    // TrackPointExtension v2 in its order (hr, speed, course), each where GPX's types allow it: a heart rate is a
-    // whole number from 0 to 255, a course from 0 up to, not including, 360. A course of 360 (as written, to two
-    // decimals) is the same direction as 0, and goes in as 0.
+    // TrackPointExtension v2 in its order (hr, speed, course), each where its types allow it: a heart rate is a
+    // whole number from 1 to 255. A course of 360 (as written, to two decimals) is the same direction as 0, and
+    // goes in as 0 (the user's choice: the extension takes 360 as well); one below 0 or over 360 has no place.
     const hv = Math.round(hr[i]), sp = speed[i], co = course[i], cr = Math.round(co * 100);
-    const hasHr = hv >= 0 && hv <= 255, hasSp = sp - sp === 0, hasCo = co >= 0 && cr <= 36000;
+    const hasHr = hv >= 1 && hv <= 255, hasSp = speeds && sp - sp === 0, hasCo = co >= 0 && cr <= 36000;
     if (hasHr || hasSp || hasCo) {
       p += '<extensions><gpxtpx:TrackPointExtension>';
       if (hasHr) p += `<gpxtpx:hr>${hv}</gpxtpx:hr>`;

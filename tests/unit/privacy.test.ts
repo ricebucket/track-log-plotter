@@ -44,13 +44,15 @@ function expectInsideNyc(lat: number, lon: number, where: string, stanfordOk = f
 }
 
 /** A coordinate written in a text. A latitude or longitude named on its own leaves the other NaN. */
-interface Found { how: 'name' | 'NMEA' | 'letters' | 'pair'; lat: number; lon: number; at: number; text: string }
+interface Found { how: 'name' | 'NMEA' | 'letters' | 'pair' | 'KML'; lat: number; lon: number; at: number; text: string }
 
 const NUM = String.raw`[-+]?\d{1,3}(?:\.\d+)?(?![\d.])`;
 const NAMED = new RegExp(String.raw`\b(min|max)?(lat|latitude|lon|lng|longitude)\b["']?\s*[:=]\s*["']?(${NUM})`, 'gi');
 const NMEA = /(?<![\d.])(\d{1,2})(\d{2}\.\d+),([NS]),(\d{1,3})(\d{2}\.\d+),([EW])/g;
 const LETTERS = /(?<![\d.])(\d{1,2}(?:\.\d+)?)\s*°?\s*([NS])\s*,\s*(\d{1,3}(?:\.\d+)?)\s*°?\s*([EW])(?![a-z\d])/gi;
 const PAIR = /(?<![\d.])([-+]?\d{1,3})\.(\d{2,})\s*,\s*([-+]?\d{1,3})\.(\d{2,})(?![\d.])/g;
+/** A position in a KML track: longitude, latitude and height with spaces between them, as the app's own KMZ writes them. */
+const GX_COORD = /<gx:coord>\s*([-+]?\d{1,3}(?:\.\d+)?)\s+([-+]?\d{1,3}(?:\.\d+)?)/g;
 /** An NMEA sentence: its positions are read as NMEA, and its other numbers (DOPs, speeds) aren't pairs. */
 const SENTENCE = /\$[A-Z]{5},[^\s'"`]*/g;
 
@@ -73,6 +75,7 @@ function coordinates(text: string): Found[] {
   for (const m of text.matchAll(LETTERS)) {
     out.push({ how: 'letters', lat: Number(m[1]) * (/s/i.test(m[2]) ? -1 : 1), lon: Number(m[3]) * (/w/i.test(m[4]) ? -1 : 1), at: m.index, text: m[0] });
   }
+  for (const m of text.matchAll(GX_COORD)) out.push({ how: 'KML', lat: Number(m[2]), lon: Number(m[1]), at: m.index, text: m[0] });
   // A comma written %2C (a URL) is a comma, its two spare places spaces, so the matches keep their places.
   for (const m of text.replace(SENTENCE, (s) => ' '.repeat(s.length)).replace(/%2C/gi, ',  ').matchAll(PAIR)) {
     const a = Number(`${m[1]}.${m[2]}`), b = Number(`${m[3]}.${m[4]}`);
@@ -107,6 +110,14 @@ function committable(): string[] {
 
 /** Files that aren't text: their bytes would only make up numbers. */
 const BINARY = /\.(png|jpe?g|gif|webp|ico|mp4|webm|woff2?|zip|pdf)$/i;
+/** Packed bytes, whatever the file is called: a ZIP (a KMZ is one), gzip, 7z or RAR. Read as text, nothing in them shows. */
+const packed = (b: Uint8Array) => (b[0] === 0x50 && b[1] === 0x4b && b[2] <= 8) || (b[0] === 0x1f && b[1] === 0x8b)
+  || (b[0] === 0x37 && b[1] === 0x7a && b[2] === 0xbc) || (b[0] === 0x52 && b[1] === 0x61 && b[2] === 0x72 && b[3] === 0x21);
+/**
+ * The files the scan can't read, each listed here by hand once a person has looked at it: the README's pictures and
+ * videos. Any other file that isn't text fails the test until it is looked at and listed.
+ */
+const LOOKED_AT = ['docs/screenshots/desktop-en.png', 'docs/screenshots/desktop-zh.png', 'docs/video/demo-en.mp4', 'docs/video/demo-zh.mp4'];
 
 /**
  * A file's text, or null for an image or a video. UTF-16 with its byte-order mark (which the app reads) is decoded as
@@ -162,6 +173,7 @@ const NOTATIONS: Record<string, (p: Place) => string> = {
   'a GeoJSON pair': (p) => `"coordinates": [${p.lon.toFixed(5)}, ${p.lat.toFixed(5)}]`,
   'a Columbus Fusion row': (p) => `T,260614,130500,${p.lat.toFixed(7)},${p.lon.toFixed(7)},25.0,18.0,90.0,0.05,0.12,0.99`,
   'a Google Maps link': (p) => googleViewUrl(p.lat, p.lon, 14, 'roadmap'),
+  'a KML track position': (p) => `<gx:coord>${p.lon.toFixed(6)} ${p.lat.toFixed(6)} 12.5</gx:coord>`,
 };
 
 describe('privacy guard', () => {
@@ -209,6 +221,20 @@ describe('privacy guard', () => {
     // The fixtures and the sample tracks were read too, fix by fix.
     expect(files).toBeGreaterThan(100);
     expect(checked).toBeGreaterThan(10_000);
+  });
+
+  it('lets in no file it cannot read, but the pictures and videos listed by hand', () => {
+    // A file that isn't text was passed over by its extension, and an archive under any other name was read as text,
+    // where nothing shows: a KMZ or a ZIP of real tracks would have gone through.
+    const unread = committable().filter((f) => {
+      let bytes: Uint8Array;
+      try { bytes = readFileSync(join(ROOT, f)); } catch { return false; } // deleted, not yet committed
+      return BINARY.test(f) || packed(bytes);
+    });
+    expect(unread.filter((f) => !LOOKED_AT.includes(f))).toEqual([]);
+    // Known by its bytes, whatever its name.
+    expect(packed(Uint8Array.from([0x50, 0x4b, 3, 4, 20, 0, 8, 0]))).toBe(true);
+    expect(packed(new TextEncoder().encode('PKG,1,2\n$GPRMC,130000.00,A'))).toBe(false);
   });
 
   it('keeps the track generators out of git: only the tracks they write are committed', () => {

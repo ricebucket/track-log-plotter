@@ -127,6 +127,34 @@ describe('the grip', () => {
       expect(order()).toEqual(['C', 'A', 'B']);
     });
 
+    it('is cancelled by Escape, which leaves select mode on and every row back in its place', () => {
+      // Escape ended select mode under the drag: the grips went, so the drag never ended, and the rows stayed where it
+      // had shifted them, one hidden under another.
+      selecting();
+      fireEvent.pointerDown(grip('A'), { button: 0, pointerId: 1, clientY: 125 });
+      fireEvent.pointerMove(grip('A'), { pointerId: 1, clientY: 185 });
+      expect(rowItem('B').style.transform).toBe('translateY(-56px)');
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+      expect([S.selecting.value, order()]).toEqual([true, ['A', 'B', 'C']]);
+      for (const id of ['A', 'B', 'C']) expect(rowItem(id).style.transform).toBe('');
+      expect(document.querySelector('.track-list.is-sorting, li.is-dragging')).toBeNull();
+      // Let go afterwards, the pointer moves nothing; and Escape again, with no drag, ends select mode as before.
+      fireEvent.pointerUp(grip('A'), { pointerId: 1, clientY: 185 });
+      expect(order()).toEqual(['A', 'B', 'C']);
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(S.selecting.value).toBe(false);
+    });
+
+    it('puts every row back when select mode ends under it some other way', () => {
+      selecting();
+      fireEvent.pointerDown(grip('A'), { button: 0, pointerId: 1, clientY: 125 });
+      fireEvent.pointerMove(grip('A'), { pointerId: 1, clientY: 185 });
+      act(() => S.endSelect());
+      for (const id of ['A', 'B', 'C']) expect(rowItem(id).style.transform).toBe('');
+      expect(document.querySelector('.track-list.is-sorting, li.is-dragging')).toBeNull();
+      expect(order()).toEqual(['A', 'B', 'C']);
+    });
+
     it('leaves the order as it was when the drag is cancelled, or let go where it began', () => {
       selecting();
       fireEvent.pointerDown(grip('A'), { button: 0, pointerId: 1, clientY: 125 });

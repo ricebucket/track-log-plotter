@@ -37,7 +37,7 @@ describe('heart rate, steps and the estimated accuracies', () => {
     const hdop = names.indexOf('HDOP');
     expect(hdop).toBeGreaterThanOrEqual(0);
     expect(names.slice(hdop + 1, hdop + 3)).toEqual(['Horizontal accuracy (m)', 'Vertical accuracy (m)']);
-    expect(names.slice(-3)).toEqual(['Heart rate (bpm)', 'Steps', 'None']);
+    expect(names.slice(-3)).toEqual(['Heart rate (bpm)', 'Step count', 'None']);
     act(() => { (screen.getByRole('radio', { name: 'Heart rate as the line color' }) as HTMLInputElement).click(); });
     expect(S.items.value[0].color).toBe('hr');
     act(() => { (screen.getByRole('radio', { name: 'Horizontal accuracy as the halo' }) as HTMLInputElement).click(); });
@@ -49,7 +49,7 @@ describe('heart rate, steps and the estimated accuracies', () => {
     act(() => { S.cursorT.value = T0 + 5000; tipXY.value = { x: 400, y: 300 }; });
     render(<App Map={NoMap} />);
     const rows = Object.fromEntries([...document.querySelectorAll('.tooltip .tip-rows > div')].map((d) => [d.querySelector('dt')!.textContent, d.querySelector('dd')!.textContent]));
-    expect(rows).toMatchObject({ 'Horizontal accuracy': '8 m', 'Vertical accuracy': '4 m', 'Heart rate': '95 bpm', Steps: '10' });
+    expect(rows).toMatchObject({ 'Horizontal accuracy': '8 m', 'Vertical accuracy': '4 m', 'Heart rate': '95 bpm', 'Step count': '10' });
   });
 
   it('are ticked among the fields in the properties, and left unticked for a log without them', () => {
@@ -57,8 +57,8 @@ describe('heart rate, steps and the estimated accuracies', () => {
     render(<App Map={NoMap} />);
     const chips = () => Object.fromEntries([...document.querySelectorAll('.chips .chip')].map((c) => [c.textContent!.replace(/^[✓–]|(not )?in this file$/g, ''), c.classList.contains('is-on')]));
     act(() => S.openDetails(idOf('A')));
-    expect(chips()).toMatchObject({ 'Heart rate': true, Steps: true, 'Horizontal accuracy': true, 'Vertical accuracy': true });
+    expect(chips()).toMatchObject({ 'Heart rate': true, 'Step count': true, 'Horizontal accuracy': true, 'Vertical accuracy': true });
     act(() => S.openDetails(idOf('B')));
-    expect(chips()).toMatchObject({ 'Heart rate': false, Steps: false, 'Horizontal accuracy': false, 'Vertical accuracy': false });
+    expect(chips()).toMatchObject({ 'Heart rate': false, 'Step count': false, 'Horizontal accuracy': false, 'Vertical accuracy': false });
   });
 });

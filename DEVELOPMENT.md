@@ -40,7 +40,7 @@ You need a current Node.js: the minimum is `engines` in package.json.
 
 Every step below must pass before you push.
 
-GitHub runs the same checks on every push to `main`. The Pages deploy, though, runs only the unit tests and the build before it publishes. A change that only the browser tests would catch can therefore still go live, so run everything locally first. In this project, for example, the unit tests all passed while the built map was broken; only the browser tests caught it.
+GitHub runs the same checks on every push to `main`. The Pages deploy, though, runs only the unit and component tests and the build before it publishes. A change that only the browser tests would catch can therefore still go live, so run everything locally first. In this project, for example, the unit and component tests all passed while the built map was broken; only the browser tests caught it.
 
 1. **Run every check:**
 
@@ -68,6 +68,7 @@ GitHub runs the same checks on every push to `main`. The Pages deploy, though, r
 
    - `git status` must show nothing from `local-tracks/`, and no other track files of your own.
    - Test data must be synthetic, and every coordinate must lie in New York City; only the synthetic Stanford drive's files may lie at Stanford. The privacy test fails the run otherwise, so step 1 already checks this.
+   - That test can't read a picture, a video or an archive, so it fails on any such file it wasn't told of. Look at a new one yourself, then add it to the list in `tests/unit/privacy.test.ts` (`LOOKED_AT`).
 
 5. **Review the change:** run `git status` and `git diff --stat`, and read the diff.
 
@@ -148,7 +149,7 @@ Keep your own track logs in `local-tracks/` to try them in the app.
 
 - Git ignores that folder, and the development server won't serve it.
 - The tests also read every log there, so `npm run check` tries the readers on your real files as well as the fixtures:
-  - `npm test` reads each one with the app's own code and checks the result: positions on Earth, times in order, sane derived values, and map data that builds.
+  - `npm test` reads each one with the app's own code and checks the result: positions on Earth, fixes out of time order counted as the reader's notes say, sane derived values, and map data that builds.
   - `npm run test:e2e` opens up to ten of them in the built app (desktop only) and checks that they load and draw.
 - These checks report file names and counts, never coordinates. Without the folder (on GitHub, for example) they skip themselves.
 - Never commit those logs, and never copy their coordinates into tests. Write synthetic New York City data instead, by extending the fixture generator.
@@ -159,8 +160,8 @@ Keep your own track logs in `local-tracks/` to try them in the app.
 2. Register it in `src/i18n/i18n.ts` (`LANGS`, `LOCALE` and `MESSAGES`).
 3. Teach the places that are set up for Chinese alone about the new language:
    - `initialLang()` in `src/i18n/i18n.ts`, which picks the first language from the address, the saved choice or the browser's languages;
-   - the clock format, `fmtClock()` in `src/time/zones.ts`: 24-hour in Chinese, 12-hour otherwise;
+   - the clock format, `fmtClock()` in `src/time/zones.ts`: 24-hour in Chinese, 12-hour otherwise; and `fmtDateClock()` beside it, which joins a date and a time as each language writes them;
    - the map labels, `applyLabels()` in `src/map/MapView.tsx`, which switches the vector basemaps' place names to Chinese.
-4. Add a README and a development guide in that language.
+4. Add a README, a development guide and the export guide (`docs/EXPORT.md`) in that language.
 
 The tests check that every message exists in every language with the same placeholders.

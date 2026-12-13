@@ -76,12 +76,15 @@ export function measuresOf(track: LoadedTrack): ReadonlySet<MeasureKey> {
 }
 
 /**
- * New tracks start with speed for the color and HDOP for the halo; without HDOP, the logger's horizontal accuracy,
- * then the satellites used; a track with motion data but no fix quality shows acceleration in the halo instead.
+ * New tracks start with HDOP for the halo; without HDOP, the logger's horizontal accuracy, then the satellites used;
+ * a track with motion data but no fix quality shows acceleration in the halo instead. The color is the first measure
+ * down the list that the track has and the halo hasn't taken: speed for most, elevation for a log without times that
+ * has heights, one color for a track with nothing else.
  */
 export function defaultsFor(track: LoadedTrack): { color: ColorKey; halo: HaloKey } {
   const m = measuresOf(track);
-  return { color: 'speed', halo: m.has('hdop') ? 'hdop' : m.has('hacc') ? 'hacc' : m.has('sats') ? 'sats' : m.has('accel') ? 'accel' : 'off' };
+  const halo: HaloKey = m.has('hdop') ? 'hdop' : m.has('hacc') ? 'hacc' : m.has('sats') ? 'sats' : m.has('accel') ? 'accel' : 'off';
+  return { color: MEASURES.find((k) => k !== halo && m.has(k)) ?? 'none', halo };
 }
 
 let nextTrackId = 1;

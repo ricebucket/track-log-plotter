@@ -38,7 +38,7 @@
 //  9. A steady elevation offset between logs is worked out, not applied.
 //     Where the logs giving the height change, grade and climb don't reach
 //     across (the height may jump there by that offset).
-import type { Columns, FieldKey, LoadedTrack } from '../model/types';
+import type { Columns, FieldKey, Flag, LoadedTrack } from '../model/types';
 import { derive } from '../derive/derive';
 import { median } from '../derive/geo';
 import { timeView } from '../state/timeview';
@@ -75,6 +75,9 @@ export interface ComboSource {
    * its accuracy factor (so a log whose fixes are mostly corrected shows its corrected error). NaN where it shares
    * too little time with the others to tell (it is weighted as 1 m then, or 0.5 m alone with one other). */
   typicalM: number;
+  /** Its typical error is only the floor (MIN_ERROR_M): the spread between the logs put it at or below that (below
+   * zero, for a logger that sits steadily between two others), so it is shown as "under", not as measured. */
+  atFloor: boolean;
   /** Its share of the combined track: its share of the weight at each second, averaged over every second (the shares add up to 1). */
   share: number;
 }
@@ -648,16 +651,23 @@ function finish(tracks: LoadedTrack[], p: Prepared, trust: Float64Array, name: s
     hdop: b.nan, vdop: b.nan, pdop: b.nan, sats: b.nan, fixq: b.zero8, geoid: b.nan, accel: b.nan, hr: b.nan, steps: b.nan, hacc: b.nan, vacc: b.nan,
     line: b.none, lineEnd: b.none, seg: b.zeroU8,
   };
+  // The sources' button presses, each where it was pressed and when: its time moved onto this track's clock with its
+  // log's. In time order (a press without a time after them all), numbered anew.
+  const flags: Flag[] = [];
+  tracks.forEach((tr, k) => { for (const f of tr.flags) flags.push({ ...f, t: f.t - p.shift[k] * 1000 }); });
+  flags.sort((f, g) => (f.t === f.t ? (g.t === g.t ? f.t - g.t : -1) : g.t === g.t ? 1 : 0));
+  flags.forEach((f, i) => { f.n = i + 1; });
   const fields: FieldKey[] = ['time', 'position'];
   if (oEle.some((h) => h === h)) fields.push('ele');
   fields.push('speed');
   if (course.some((c) => c === c)) fields.push('course');
+  if (flags.length) fields.push('flags');
   const combo: ComboInfo = {
-    sources: tracks.map((track, k) => ({ track, clockS: p.clock[k], trust: trust[k], typicalM: p.known[k] ? T[k] * p.mid[k] : NaN, share: n ? shareSum[k] / n : 0 })),
+    sources: tracks.map((track, k) => ({ track, clockS: p.clock[k], trust: trust[k], typicalM: p.known[k] ? T[k] * p.mid[k] : NaN, atFloor: !!p.known[k] && T[k] <= MIN_ERROR_M, share: n ? shareSum[k] / n : 0 })),
     ref: p.ref, use, srcLat: p.srcLat, srcLon: p.srcLon,
     disagree, eleOffset: p.eleOffset && { ...p.eleOffset },
   };
-  const parsed = { format: 'combined' as const, creator: null, name: null, cols, flags: [], problems: [], notes: [], fields, lines: n, eleBreak };
+  const parsed = { format: 'combined' as const, creator: null, name: null, cols, flags, problems: [], notes: [], fields, lines: n, eleBreak };
   const track: ComboTrack = { ...parsed, file: name, sizeBytes: 0, derived: derive(parsed), combo };
   preparedFor.set(track, p);
   return track;

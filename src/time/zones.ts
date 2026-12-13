@@ -74,7 +74,8 @@ export function fmtShortDate(t: number, zone: ZoneSel, locale: string): string {
 
 /** "UTC−4", "UTC+5:30" or "UTC" for the zone's offset at time t. */
 export function offsetLabel(t: number, zone: ZoneSel): string {
-  const parts = dtf('en-US', zone, { timeZoneName: 'shortOffset' }).formatToParts(t);
+  // Without a time (a log that has none), today's offset: formatting no time at all would throw.
+  const parts = dtf('en-US', zone, { timeZoneName: 'shortOffset' }).formatToParts(t === t ? t : Date.now());
   const name = (parts.find((p) => p.type === 'timeZoneName')?.value ?? 'GMT').replace('GMT', 'UTC').replace('-', '−');
   return /^UTC([+−]0(:00)?)?$/.test(name) ? 'UTC' : name;
 }

@@ -71,8 +71,9 @@ export function parseText(text: string, file: string, sizeBytes = text.length): 
   checkPlaceholders(parsed);
   const derived = derive(parsed);
   if (derived.hdopRelative) parsed.notes.push({ kind: 'hdopRelative' });
-  // A log without times has no speed but its file's: none can be worked out without them.
-  if (!derived.speedFromFile && !parsed.timeless) parsed.notes.push(speedNote(parsed.cols));
+  // A log without times has no speed but its file's: none can be worked out without them. Nor is there one to
+  // tell of where every point has the same time.
+  if (!derived.speedFromFile && !parsed.timeless && derived.has.speed) parsed.notes.push(speedNote(parsed.cols));
   const g = gapSummary(parsed.cols, derived.gap);
   if (g.count) parsed.notes.push({ kind: 'gaps', count: g.count, longestS: g.longestS });
   const track: LoadedTrack = { ...parsed, file, sizeBytes, derived };

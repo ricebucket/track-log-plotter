@@ -8,6 +8,7 @@ import { App } from '../../src/ui/App';
 import * as S from '../../src/state/store';
 import { tipXY } from '../../src/map/bridge';
 import { parseText } from '../../src/parse/index';
+import { explain } from '../../src/ui/computedText';
 import { nmeaChecksum } from '../../src/parse/nmea';
 import type { LoadedTrack } from '../../src/model/types';
 import { idOf } from '../helpers/letters';
@@ -65,7 +66,8 @@ describe('a log without times', () => {
     expect(row('Speed')).toBeNull();
     expect([row('Elevation'), row('HDOP'), row('Satellites')]).toEqual(['21 m', '1.1', '7']);
     expect(card.querySelector('.tip-flag')!.textContent).toBe('Button press #1');
-    expect(card.querySelector('.tip-source')!.textContent).toBe('Fix 2 · line 1');
+    // Points, not fixes: nothing was measured there.
+    expect(card.querySelector('.tip-source')!.textContent).toBe('Point 2 · line 1');
     // The walk shows too, but there's no moment to read its values at.
     expect(card.querySelector('.tip-others')).toBeNull();
     // Closed, the card goes.
@@ -82,12 +84,44 @@ describe('a log without times', () => {
     expect(document.querySelector('.lane[data-letter="B"]')).toBeNull();
   });
 
+  it('stays out of what goes by time while a log with times shows beside it: the timeline\'s badge, and the fix card\'s other tracks', () => {
+    // Selected, it lent the timeline's header its badge, beside a time and no values; and the card of the log with
+    // times listed it as having "no fix near this time", at every moment.
+    S.addLoaded([walk(), route()]);
+    render(<App Map={NoMap} />);
+    expect(S.selected.value?.letter).toBe('A');
+    act(() => S.select(idOf('B')));
+    expect(document.querySelector('.tl-head .badge')!.textContent).toBe('A');
+    act(() => { S.cursorT.value = T0 + 2000; tipXY.value = { x: 400, y: 300 }; });
+    expect(document.querySelector('.tl-head .badge')!.textContent).toBe('A');
+    const card = document.querySelector('.tooltip') as HTMLElement;
+    expect(card.querySelector('.tip-head .badge')!.textContent).toBe('A');
+    expect(card.textContent).not.toContain('no fix near this time');
+  });
+
+  it('shares out its points under its legend, having no time to share out, and says so', () => {
+    // Colored by elevation, each step of its legend read "NaN%".
+    const r = opened(gpx([0, 1, 2, 3, 4, 5].map((k) => pt(k, null, `<ele>${20 + k * 10}</ele>`)).join('')), 'route.gpx');
+    S.addLoaded([r, walk()]);
+    render(<App Map={NoMap} />);
+    expect(S.items.value[0].color).toBe('ele');
+    const legend = document.querySelector('.track-row[data-letter="A"] .legend') as HTMLElement;
+    const shares = [...legend.querySelectorAll('.legend-step')].map((x) => parseFloat(x.querySelector('.muted')!.textContent!));
+    expect(shares.length).toBeGreaterThan(1);
+    expect(shares.reduce((a, b) => a + b, 0)).toBeGreaterThan(98);
+    // Its explanation says they are shares of its points; a log with times keeps shares of time.
+    const why = (letter: string) => { act(() => S.select(idOf(letter))); return document.querySelector(`.track-row[data-letter="${letter}"] .legend-why button`)!.getAttribute('aria-label')!; };
+    expect(why('A')).toContain(explain.sharesPoints());
+    expect(why('B')).toContain(explain.shares());
+    expect(why('B')).not.toContain(explain.sharesPoints());
+  });
+
   it('shows no date, times or speeds in its properties, and its presses without a moment to go to', () => {
     S.addLoaded([route()]);
     render(<App Map={NoMap} />);
     act(() => S.openDetails(idOf('A')));
     expect(summary('Date')).toBe('No times');
-    expect(summary('Fixes')).toBe('4');
+    expect([summary('Points'), summary('Fixes')]).toEqual(['4', null]);
     expect(summary('Distance')).toMatch(/ km$/);
     for (const gone of ['Time', 'Duration', 'Moving time', 'Avg speed', 'Max speed']) expect(summary(gone), gone).toBeNull();
     const presses = screen.getByRole('region', { name: 'Button presses' });

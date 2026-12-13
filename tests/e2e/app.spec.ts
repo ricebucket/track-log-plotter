@@ -534,6 +534,42 @@ test('opens the Options menu above the fix card', async ({ page }) => {
   expect(onTop).toBe(true);
 });
 
+test('opens the Options menu over a color sheet left open, not under it', async ({ page }) => {
+  // A press outside the sheet closes it, but from the keyboard both can be open. In a window this wide they overlap:
+  // the menu, opened last, lay under the sheet, most of its controls covered.
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await open(page, 'central-park-loop.nmea');
+  await mapSettled(page);
+  await page.locator('[data-picker-trigger]').first().click();
+  const sheet = page.locator('.settings-sheet');
+  await expect(sheet).toBeVisible();
+  await page.locator('.bm-button').focus();
+  await page.keyboard.press('Enter');
+  const menu = page.locator('.options-menu');
+  await expect(menu).toBeVisible();
+  await expect(sheet).toBeVisible();
+  // Where the two overlap, a point inside both answers with the one on top.
+  const m = (await menu.boundingBox())!, sh = (await sheet.boundingBox())!;
+  const x = (Math.max(m.x, sh.x) + Math.min(m.x + m.width, sh.x + sh.width)) / 2, y = (Math.max(m.y, sh.y) + Math.min(m.y + m.height, sh.y + sh.height)) / 2;
+  expect(Math.min(m.x + m.width, sh.x + sh.width) - Math.max(m.x, sh.x), 'the two overlap').toBeGreaterThan(20);
+  const onTop = await page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.closest('.options-menu, .settings-sheet')?.className ?? '', [x, y]);
+  expect(onTop).toContain('options-menu');
+});
+
+test("keeps the timeline's last tick label inside the pane", async ({ page }) => {
+  // A log that ends on a round time has a tick at its very end. Its label, centred on the tick, ran out of the pane.
+  const t0 = Date.UTC(2026, 5, 14, 17, 0, 0);
+  const pts = Array.from({ length: 181 }, (_, i) => `<trkpt lat="${(40.77 + i * 0.00005).toFixed(5)}" lon="-73.97000"><time>${new Date(t0 + i * 10_000).toISOString()}</time></trkpt>`);
+  await page.locator('#tlp-file-input').setInputFiles({ name: 'walk.gpx', mimeType: 'application/gpx+xml', buffer: Buffer.from(`<?xml version="1.0"?><gpx version="1.1" creator="Test"><trk><trkseg>${pts.join('')}</trkseg></trk></gpx>`) });
+  await mapSettled(page);
+  const pane = (await page.locator('.timeline').boundingBox())!;
+  const labels = await page.locator('.tl-ticks span').evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { text: el.textContent, right: r.right }; }));
+  expect(labels.length).toBeGreaterThan(2);
+  // The last one is the tick at the end (the half hour), whole and inside.
+  expect(labels[labels.length - 1].text).toMatch(/30/);
+  for (const l of labels) expect(l.right, l.text ?? '').toBeLessThanOrEqual(pane.x + pane.width);
+});
+
 /** Where the fix card's fix is on screen, and the time it shows. */
 async function cardFix(page: import('@playwright/test').Page) {
   const card = page.locator('.tooltip');
@@ -599,7 +635,8 @@ test('a click on a log without times opens the fix card at the nearest point, an
   const [x0, y0, x1, y1] = (await page.locator('.map').getAttribute('data-fit-box'))!.split(' ').map(Number);
   const point = (k: number) => ({ x: x0 + ((x1 - x0) * k) / 100, y: y1 + ((y0 - y1) * k) / 100 });
   const card = page.locator('.tooltip');
-  const shown = async () => Number(/Fix (\d+)/.exec((await card.locator('.tip-source').textContent())!)![1]) - 1;
+  // "Point 12 · line 40": points, in a log without times (nothing was measured there).
+  const shown = async () => Number(/Point (\d+)/.exec((await card.locator('.tip-source').textContent())!)![1]) - 1;
   await page.mouse.click(point(30).x, point(30).y);
   await expect(card).toBeVisible();
   await expect(card.locator('.tip-time')).toHaveCount(0);

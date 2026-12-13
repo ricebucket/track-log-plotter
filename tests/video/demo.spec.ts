@@ -31,7 +31,11 @@ const MESSAGES: Record<Lang, Messages> = {
 function translate(lang: Lang, key: string, params: Record<string, string | number> = {}): string {
   const m = MESSAGES[lang][key] ?? MESSAGES.en[key];
   if (m === undefined) throw new Error(`no text for ${key}`);
-  return (typeof m === 'string' ? m : m.other).replace(/\{(\w+)\}/g, (all, k: string) => (k in params ? String(params[k]) : all));
+  // A placeholder left unfilled would name no button: the recording stopped there, long after the mistake was made.
+  return (typeof m === 'string' ? m : m.other).replace(/\{(\w+)\}/g, (_all, k: string) => {
+    if (!(k in params)) throw new Error(`${key} needs {${k}}`);
+    return String(params[k]);
+  });
 }
 
 const OUT = 'docs/video';
@@ -57,7 +61,7 @@ const SAY: Record<Lang, Record<string, string>> = {
     rename: 'Rename a track',
     properties: 'Properties: the stats and the file’s details',
     basemap: 'Basemaps, from street maps to satellite',
-    more: 'Three loggers on one drive: hide the walk, fit the map',
+    more: 'Three loggers on one drive: hide the walk, fit the tracks',
     combine: 'Combine 2 or 3 logs of the same trip',
     closeup: 'Up close, each source shows as a thin line',
     onmap: 'Fixes and direction arrows, on or off',
@@ -484,13 +488,13 @@ for (const lang of ['en', 'zh'] as const) {
     await expect(page.locator('.track-row')).toHaveCount(4);
     // Time for the tiles of the whole continent, where the map now shows both places.
     await pause(900);
-    await me.click(page.getByRole('button', { name: t('track.hide', { id: 'A' }) }), { after: 150 });
-    await me.click(page.getByRole('button', { name: t('track.show', { id: 'D' }) }), { after: 150 });
+    await me.click(page.getByRole('button', { name: t('track.hide', { letter: 'A' }) }), { after: 150 });
+    await me.click(page.getByRole('button', { name: t('track.show', { letter: 'D' }) }), { after: 150 });
     await me.click(page.getByRole('button', { name: t('map.fit') }), { after: 1100 });
 
     await caption(say.combine);
     await me.click(page.getByRole('button', { name: t('tracks.select'), exact: true }), { after: 200 });
-    for (const id of ['B', 'C', 'D']) await me.click(page.getByRole('checkbox', { name: new RegExp(`^${t('select.track', { id })}`) }), { ms: 320, after: 120 });
+    for (const letter of ['B', 'C', 'D']) await me.click(page.getByRole('checkbox', { name: new RegExp(`^${t('select.track', { letter })}`) }), { ms: 320, after: 120 });
     await me.click(page.getByRole('toolbar').getByRole('button', { name: t('select.combine') }), { after: 300 });
     await expect(row('E')).toHaveCount(1);
     await mark([page.locator('.combo-logs')]);

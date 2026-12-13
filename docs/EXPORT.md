@@ -23,9 +23,14 @@ The files hold what the log holds, nothing the app works out:
 
 - Every fix the app kept, in the file's order. Fixes earlier than the one before them stay where the file has them, as on the map.
 - Each value as it was read, never interpreted: no speeds worked out from positions, no grades, distances, accuracy estimates or combining weights. A value a fix doesn't have is left out, never written as 0.
-- Numbers are written with as many decimals as the file could carry, trailing zeros left off: positions to 8 decimals (about 1 mm), heights, DOPs and speeds to 3, courses to 2.
-- Times are in UTC, ending in `Z`, with milliseconds only where a fix has them. For a log whose times have no time zone, the zone picked on its Properties page is applied.
-- Units are the files' own, whatever the app shows: meters and meters a second.
+- Numbers are written with decimals enough for what a log holds, trailing zeros left off: positions to 8 decimals (about 1 mm); heights, DOPs, speeds and acceleration to 3; courses and the logger's accuracy estimates to 2; the KMZ's heart rate and steps to 1.
+- Times are in UTC, ending in `Z`, with milliseconds only where a fix has them. For a log whose times have no time zone, the zone picked on its Properties page is applied. A log that gives times of day but no dates is written with the dates the app reads it on, counting from January 1, 1970, and the file's description says so (GPX `<desc>`, KML `<description>`).
+- Units are those of GPX and KML, whatever the log used or the app shows: meters and meters a second.
+
+Two things in the files are the app's own work:
+
+- **Acceleration.** A log's motion-sensor readings (three axes, several a second) are in neither file. The KMZ's `accel` is the strongest reading in each fix's second, as the app shows it.
+- **Combined tracks.** A combined track is worked out from its sources, so everything in its file is: a point each second, its position, height, speed and course averaged from the sources as in the app. Its speed is in the file only when every source's file records speed: where one doesn't, the average holds the speed worked out from that source's positions, and is left out. Its sources' button presses come with it, each at its own place. A combined track has no DOPs, satellites or fix type, and is one segment.
 
 ## GPX
 
@@ -47,7 +52,8 @@ GPX 1.1, with speed, course and heart rate in Garmin's TrackPointExtension v2, t
 - Button presses are waypoints (`<wpt>`) before the track, with their time where the log gives one, and their name: the file's, or their number (`#1`) as on the map.
 - The track's `<src>` is the logger's name, where the file gives one.
 - GPX has no element for steps, the logger's estimated accuracy or acceleration: the KMZ keeps them.
-- A value GPX's types can't hold is left out: a heart rate that isn't a whole number from 0 to 255 (it is rounded to a whole number first), or a course below 0° or over 360°. GPX takes a course from 0° up to, not including, 360°, so a course of 360° (to two decimals) is written as 0°, the same direction. A longitude of 180° is written as −180°, the same meridian.
+- A value the types can't hold is left out: a heart rate that isn't a whole number from 1 to 255 (it is rounded to a whole number first), or a course below 0° or over 360°. A course of 360° (to two decimals) is written as 0°, the same direction. A longitude of 180° is written as −180°, the same meridian.
+- Heart rate, the logger's name and segments come only from logs that are GPX already, and those are saved as KMZ. A GPX saved from another kind of log, or from a combined track, has none of the three.
 
 ## KMZ
 

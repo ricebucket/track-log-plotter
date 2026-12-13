@@ -16,7 +16,9 @@ const STYLE = {
 export async function stubNetwork(page: Page) {
   // Asks the map to report how many track lines it drew (see MapView).
   await page.addInitScript(() => { (window as unknown as { tlpTestHooks: boolean }).tlpTestHooks = true; });
-  await page.route((url) => url.hostname !== 'localhost', async (route) => {
+  // Web requests only: WebKit also sends a worker's reading of a picked file this way (a blob: address, with no host),
+  // and answering that with a picture makes every log unreadable there.
+  await page.route((url) => url.protocol.startsWith('http') && url.hostname !== 'localhost', async (route) => {
     const url = route.request().url();
     if (url.includes('/styles/')) return route.fulfill({ json: STYLE });
     if (url.endsWith('.pbf')) return route.fulfill({ status: 200, body: Buffer.alloc(0), contentType: 'application/x-protobuf' });
@@ -161,6 +163,19 @@ export async function swipeUp(page: Page, x: number, y: number, up: number) {
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
   for (let k = 1; k <= 10; k++) {
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - (up * k) / 10 }] });
+    await page.waitForTimeout(16);
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+}
+
+/** Drags two fingers, side by side about (x, y), `down` px down the screen. Phone project only. */
+export async function dragTwoFingers(page: Page, x: number, y: number, down: number) {
+  const cdp = await page.context().newCDPSession(page);
+  const fingers = (dy: number) => [-40, 40].map((dx, id) => ({ x: x + dx, y: y + dy, id }));
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: fingers(0) });
+  for (let k = 1; k <= 15; k++) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: fingers((down * k) / 15) });
     await page.waitForTimeout(16);
   }
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });

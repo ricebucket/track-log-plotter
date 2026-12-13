@@ -8,6 +8,7 @@ import * as S from '../../src/state/store';
 import { tipXY } from '../../src/map/bridge';
 import { hint } from '../../src/ui/Computed';
 import { NARROW } from '../../src/ui/hooks';
+import { parseText } from '../../src/parse/index';
 import type { LoadedTrack } from '../../src/model/types';
 import { load } from '../helpers/fixtures';
 import { idOf } from '../helpers/letters';
@@ -76,6 +77,28 @@ describe('the fix card on a phone', () => {
     render(<App Map={NoMap} />);
     expect(card()).toBeNull();
     expect(document.querySelector('.lane[data-role="color"] .lane-value')!.textContent).toMatch(/km\/h$/);
+  });
+});
+
+describe('the lanes\' values on a phone', () => {
+  it('give each measure its own value: heart rate, steps and the logger\'s accuracies too', () => {
+    // Those four fell through to the acceleration, which such a log doesn't have: their lanes read "–" at every fix.
+    vi.spyOn(window, 'matchMedia').mockImplementation((q: string) => ({
+      matches: q === NARROW, media: q, onchange: null,
+      addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+    }) as unknown as MediaQueryList);
+    const pts = Array.from({ length: 30 }, (_, i) => `<trkpt lat="${(40.78 + i * 0.00002).toFixed(5)}" lon="-73.96500"><time>${new Date(Date.UTC(2026, 5, 14, 13, 5, i)).toISOString()}</time>`
+      + `<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>${100 + i}</gpxtpx:hr></gpxtpx:TrackPointExtension><x:steps>${i * 2}</x:steps><x:hacc>${3 + i}</x:hacc><x:vacc>${2 + i}</x:vacc></extensions></trkpt>`);
+    const r = parseText(`<?xml version="1.0"?><gpx version="1.1" creator="Test" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v2" xmlns:x="https://example.com/x"><trk><trkseg>${pts.join('')}</trkseg></trk></gpx>`, 'walk.gpx');
+    if (!r.ok) throw new Error(r.error);
+    S.addLoaded([r.track]);
+    S.cursorT.value = r.track.cols.t[10];
+    render(<App Map={NoMap} />);
+    const seen = (['hr', 'steps', 'hacc', 'vacc'] as const).map((key) => {
+      act(() => S.setMeasure(idOf('A'), 'color', key));
+      return parseFloat(document.querySelector('.lane[data-role="color"] .lane-value')!.textContent!);
+    });
+    expect(seen).toEqual([110, 20, 13, 12]);
   });
 });
 

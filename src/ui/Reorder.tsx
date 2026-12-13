@@ -1,6 +1,6 @@
 // Changing the order of the tracks, in select mode: each row's grip drags it up or down the list (with a mouse or a
 // finger), or the arrow keys move it a place at a time. The top row is drawn on top on the map.
-import { useRef } from 'preact/hooks';
+import { useEffect, useRef } from 'preact/hooks';
 import * as S from '../state/store';
 import { t } from '../state/store';
 import type { TrackItem } from '../state/logic';
@@ -32,6 +32,8 @@ const SCROLL_STEP = 12;
 
 export function DragHandle({ item }: { item: TrackItem }) {
   const drag = useRef<Drag | null>(null);
+  /** While a drag is under way: the listener that lets Escape cancel it. */
+  const onEscape = useRef<((e: KeyboardEvent) => void) | null>(null);
   const place = () => S.items.peek().findIndex((x) => x.id === item.id);
   const moveTo = (to: number) => {
     S.moveTrack(item.id, to);
@@ -68,6 +70,14 @@ export function DragHandle({ item }: { item: TrackItem }) {
     };
     row.classList.add('is-dragging');
     list.classList.add('is-sorting');
+    // Escape cancels the drag, and only that: taken before the list sees the key, which would end select mode.
+    onEscape.current = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape') return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      end(false);
+    };
+    document.addEventListener('keydown', onEscape.current, true);
   };
 
   const onPointerMove = (e: PointerEvent) => {
@@ -96,11 +106,15 @@ export function DragHandle({ item }: { item: TrackItem }) {
     const d = drag.current;
     if (!d) return;
     drag.current = null;
+    if (onEscape.current) document.removeEventListener('keydown', onEscape.current, true);
+    onEscape.current = null;
     for (const r of d.rows) r.style.transform = '';
     d.rows[d.from].classList.remove('is-dragging');
     d.rows[d.from].parentElement?.classList.remove('is-sorting');
     if (commit && d.to !== d.from) moveTo(d.to);
   };
+  // The grip can go while it is being dragged (select mode ended some other way): the rows are put back then too.
+  useEffect(() => () => end(false), []);
 
   return (
     <button

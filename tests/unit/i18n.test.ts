@@ -79,6 +79,24 @@ describe('translations', () => {
     for (const lang of LANGS) for (const k of Object.keys(en)) expect(placeholders(MESSAGES[lang][k]), `${lang}: ${k}`).toEqual(placeholders(en[k]));
   });
 
+  it('gives each message the values it has places for, wherever the code names a message and its values outright', () => {
+    // The demo video's script went on handing { id } to messages whose place had been renamed {letter}: it looked for
+    // buttons named "Hide track {letter}", and the recording stopped there. Nothing compared a call with its message.
+    const call = /\bt\(\s*'([\w.]+)'\s*,\s*\{([^{}]*)\}\s*\)/g;
+    let checked = 0;
+    for (const f of [...files(join(ROOT, 'src')), ...files(join(ROOT, 'tests', 'video'))]) {
+      for (const [, key, body] of readFileSync(f, 'utf8').matchAll(call)) {
+        // A value spread in from elsewhere can't be read here.
+        if (!(key in en) || body.includes('...')) continue;
+        const given = body.split(',').map((part) => part.trim().split(/[:\s]/)[0]);
+        expect(placeholders(en[key]).filter((name) => !given.includes(name)), `${f.slice(ROOT.length + 1)}: t('${key}', {${body}})`).toEqual([]);
+        checked++;
+      }
+    }
+    // Enough of them to know the search still finds the calls.
+    expect(checked).toBeGreaterThan(40);
+  });
+
   it('picks plural forms', () => {
     expect(translate('en', 'track.problems', { n: 1 })).toBe('1 problem');
     expect(translate('en', 'track.problems', { n: 3 })).toBe('3 problems');

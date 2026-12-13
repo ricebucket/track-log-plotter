@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseGpx, parseIsoTime } from '../../src/parse/gpx';
 import { parseText } from '../../src/parse/index';
 import { noteText } from '../../src/ui/labels';
+import { timeView } from '../../src/state/timeview';
 import { translate } from '../../src/i18n/i18n';
 import { fixture } from '../helpers/fixtures';
 import { vendorGpx } from '../helpers/vendor-speed';
@@ -205,6 +206,18 @@ describe('a logger that repeats its last position', () => {
     expect(noteText({ kind: 'repeatsDropped', count: 20, long: 0 })).not.toMatch(/longer than 2 minutes/);
   });
 
+  it('keeps the track whole across those stretches in time order too, when a fix elsewhere in the file is out of order', () => {
+    // The time view worked its gaps out again without the marks for dropped repeats: one fix out of order anywhere in
+    // the file, and every such stretch became a gap on the timeline and for combining.
+    const pts = repeater().split('<trkpt');
+    [pts[301], pts[302]] = [pts[302], pts[301]]; // the fixes at 300 s and 301 s, swapped
+    const r = parseText(pts.join('<trkpt'), 'walk.gpx');
+    if (!r.ok) throw new Error(r.error);
+    const view = timeView(r.track), t = view.cols.t, at = (s: number) => Array.from(t).indexOf(t[0] + s * 1000);
+    expect(r.track.derived.order).not.toBeNull();
+    expect([view.derived.gap[at(41)], view.derived.gap[at(261)]]).toEqual([0, 1]);
+  });
+
   it('works out no speed from positions that jump: the fix it repeats keeps its recorded 0', () => {
     // The fix at 20 s lands 28 m off the path, and the walk carries on along it: a speed worked out from
     // the positions either side would be 11 km/h.
@@ -284,6 +297,19 @@ describe('reading odd or damaged GPX', () => {
     expect(noteText({ kind: 'sameTime', count: 1 })).toMatch(/^1 fix\b.*kept/);
     expect(noteText({ kind: 'sameTime', count: 3 })).toMatch(/^3 fixes\b.*kept/);
     expect(translate('zh', 'note.sameTime', { n: 3 })).toContain('保留'); // kept
+  });
+
+  it('offers no speed where none can be worked out: a file that gives every point the same time', () => {
+    // Speed was offered with every value missing, under a note saying it was worked out from positions and times.
+    const same = (i: number) => `<trkpt lat="${(40.78 + i * 0.0001).toFixed(5)}" lon="-73.965"><time>2026-06-14T13:05:00Z</time></trkpt>`;
+    const r = parseText(gpx(trk(same(0) + same(1) + same(2))), 'plan.gpx');
+    if (!r.ok) throw new Error(r.error);
+    expect([r.track.derived.has.speed, r.track.notes.some((n) => n.kind === 'speedDerived')]).toEqual([false, false]);
+    expect(r.track.derived.stats.distanceM).toBeGreaterThan(10);
+    // A log that moves through time still has its speed worked out, and says so.
+    const moving = parseText(gpx(trk(pt(0) + pt(1) + pt(2))), 'walk.gpx');
+    if (!moving.ok) throw new Error(moving.error);
+    expect([moving.track.derived.has.speed, moving.track.notes.some((n) => n.kind === 'speedDerived')]).toEqual([true, true]);
   });
 
   it('opens a file with positions but no times (a planned route, say), in the file\'s order, without a timeline', () => {

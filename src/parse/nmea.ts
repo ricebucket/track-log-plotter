@@ -508,9 +508,12 @@ export function parseNmea(text: string): ParsedTrack {
       let a = ls;
       while (a < le && isSpace(text.charCodeAt(a))) a++;
       const raw = text.slice(a, le), cleaned = raw.replace(STRAY, '');
-      s = cleaned; dq = -1; sq = -1; // searches start afresh in the cleaned line, and again after it
+      // Searches start afresh in the cleaned line. Those in the file go on from where they had got to: starting
+      // them afresh too would search the rest of the file again after every such line.
+      const fileDq = dq, fileDp = dp, fileSq = sq, fileSp = sp;
+      s = cleaned; dq = -1; sq = -1;
       line(0, cleaned.length, li + 1, le - ls, lastLine, cleaned.length !== raw.length, true);
-      s = text; dq = -1; sq = -1;
+      s = text; dq = fileDq; dp = fileDp; sq = fileSq; sp = fileSp;
     }
     if (le >= len) break;
     ls = le + (le === cr && text.charCodeAt(le + 1) === 10 ? 2 : 1);

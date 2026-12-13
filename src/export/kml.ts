@@ -6,6 +6,7 @@
 import type { Columns, LoadedTrack } from '../model/types';
 import { dec, esc, isoUtc } from './format';
 import { PIECE } from './gpx';
+import { holdsSpeed, withoutDates } from './rules';
 
 /** The per-fix values a KMZ can carry, in the order they're listed. */
 export const KML_FIELDS = ['speed', 'course', 'hdop', 'vdop', 'pdop', 'hacc', 'vacc', 'sats', 'fix', 'geoid', 'accel', 'hr', 'steps'] as const;
@@ -19,6 +20,8 @@ export interface KmlLabels {
   fix: (q: number) => string;
   /** The folder of button presses. */
   presses: string;
+  /** What a file says of a log that gave times of day without dates (GPX files say it too). */
+  noDates: string;
 }
 
 // Per field: the column it comes from, its KML type, and the decimals written.
@@ -72,11 +75,12 @@ export function kmlColor(hex: string): string {
 export function* kmlText(track: LoadedTrack, name: string, color: string, labels: KmlLabels): Generator<[string, number]> {
   const c = track.cols, n = c.n;
   const timed = !track.timeless;
-  const fields = timed ? kmlFields(c) : [];
+  const speeds = holdsSpeed(track);
+  const fields = timed ? kmlFields(c).filter((k) => k !== 'speed' || speeds) : [];
   const parts = stretches(c);
   const title = esc(name);
   let head = '<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">\n'
-    + `<Document>\n<name>${title}</name>\n<open>1</open>\n`
+    + `<Document>\n<name>${title}</name>\n<open>1</open>\n${withoutDates(track) ? `<description>${esc(labels.noDates)}</description>\n` : ''}`
     + `<Style id="track"><LineStyle><color>${kmlColor(color)}</color><width>4</width></LineStyle></Style>\n`;
   if (fields.length) {
     head += '<Schema id="perFix" name="perFix">\n';
@@ -95,7 +99,10 @@ export function* kmlText(track: LoadedTrack, name: string, color: string, labels
   }
   head += `<Placemark>\n<name>${title}</name>\n<styleUrl>#track</styleUrl>\n`;
   const many = parts.length > 1;
-  if (timed) head += many ? '<gx:MultiTrack>\n<altitudeMode>absolute</altitudeMode>\n<gx:interpolate>0</gx:interpolate>\n' : '';
+  // The pieces' heights are above sea level; with no heights in any piece, all of them lie on the ground, and the
+  // whole says so too (it isn't settled which of the two a viewer goes by).
+  const whole = parts.some((x) => x.heights) ? 'absolute' : 'clampToGround';
+  if (timed) head += many ? `<gx:MultiTrack>\n<altitudeMode>${whole}</altitudeMode>\n<gx:interpolate>0</gx:interpolate>\n` : '';
   else head += many ? '<MultiGeometry>\n' : '';
   yield [head, 0];
 

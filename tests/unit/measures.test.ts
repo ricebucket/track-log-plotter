@@ -42,6 +42,15 @@ describe('reading them', () => {
     expect([f.hr, f.steps, f.hacc, f.vacc]).toEqual([95, 10, 8, 4]);
   });
 
+  it('reads the accuracies under the capitalised names some exporters write (hAcc, vAcc)', () => {
+    // The names were matched in lower case only: such a file's accuracies were listed among the fields not used.
+    const pts = [0, 1, 2].map((i) => `<trkpt lat="${(40.78 + i * 0.00001).toFixed(5)}" lon="-73.96500"><time>${iso(i)}</time><extensions><hAcc>${3 + i}</hAcc><vAcc>${2 + i}</vAcc></extensions></trkpt>`);
+    const r = parseText(`<?xml version="1.0"?><gpx version="1.1" creator="Test"><trk><trkseg>${pts.join('')}</trkseg></trk></gpx>`, 'route.gpx');
+    if (!r.ok) throw new Error(r.error);
+    expect([[...r.track.cols.hacc], [...r.track.cols.vacc]]).toEqual([[3, 4, 5], [2, 3, 4]]);
+    expect(r.track.notes.some((n) => n.kind === 'ignored')).toBe(false);
+  });
+
   it('keeps heart rates and step counts for the shared color steps, as it does heights', () => {
     const d = full().derived;
     expect([d.hrSpread[0], d.hrSpread[d.hrSpread.length - 1]]).toEqual([90, 129]);
@@ -54,6 +63,27 @@ describe('reading them', () => {
   it('puts the logger\'s horizontal accuracy in the halo of a track without HDOP, and HDOP first where it has both', () => {
     expect(defaultsFor(full()).halo).toBe('hacc');
     expect(defaultsFor(walk((i) => ({ hdop: 1.2, hacc: 3 + i }))).halo).toBe('hdop');
+  });
+});
+
+describe('the measures a track starts with', () => {
+  /** A planned path of three points without times, each with what `extra` gives it. */
+  const plan = (extra: (i: number) => string): LoadedTrack => {
+    const pts = [0, 1, 2].map((i) => `<trkpt lat="${(40.78 + i * 0.001).toFixed(4)}" lon="-73.9650">${extra(i)}</trkpt>`);
+    const r = parseText(`<?xml version="1.0"?><gpx version="1.1" creator="Test"><trk><trkseg>${pts.join('')}</trkseg></trk></gpx>`, 'plan.gpx');
+    if (!r.ok) throw new Error(r.error);
+    return r.track;
+  };
+
+  it('colors it by the first measure down the list that it has, apart from the halo\'s', () => {
+    // A log without times opened colored by Speed, which it doesn't have: a grey line, and a legend of empty steps.
+    expect(defaultsFor(full())).toEqual({ color: 'speed', halo: 'hacc' });
+    expect(defaultsFor(plan((i) => `<ele>${20 + i * 4}</ele>`))).toEqual({ color: 'ele', halo: 'off' });
+    expect(defaultsFor(plan((i) => `<ele>${20 + i * 4}</ele><hdop>1.${i}</hdop>`))).toEqual({ color: 'ele', halo: 'hdop' });
+    // The halo has taken HDOP: the color goes on down the list.
+    expect(defaultsFor(plan((i) => `<sat>${6 + i}</sat><hdop>1.${i}</hdop>`))).toEqual({ color: 'sats', halo: 'hdop' });
+    expect(defaultsFor(plan((i) => `<hdop>1.${i}</hdop>`))).toEqual({ color: 'none', halo: 'hdop' });
+    expect(defaultsFor(plan(() => ''))).toEqual({ color: 'none', halo: 'off' });
   });
 });
 
@@ -95,7 +125,7 @@ describe('their words', () => {
   it('give units and values', () => {
     expect([unitOf('hr'), unitOf('steps'), unitOf('hacc'), unitOf('vacc')]).toEqual(['bpm', '', 'm', 'm']);
     expect([valueText('hr', 94), valueText('steps', 1234), valueText('hacc', 15.83), valueText('vacc', 1.12)]).toEqual(['94 bpm', '1,234', '16 m', '1 m']);
-    expect([measureTitle('hr'), measureTitle('steps'), measureTitle('hacc')]).toEqual(['Heart rate (bpm)', 'Steps', 'Horizontal accuracy (m)']);
+    expect([measureTitle('hr'), measureTitle('steps'), measureTitle('hacc')]).toEqual(['Heart rate (bpm)', 'Step count', 'Horizontal accuracy (m)']);
     S.units.value = 'imperial';
     expect([unitOf('hacc'), valueText('hacc', 15.83), measureTitle('vacc')]).toEqual(['ft', '52 ft', 'Vertical accuracy (ft)']);
     S.lang.value = 'zh';

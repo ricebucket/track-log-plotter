@@ -1,6 +1,6 @@
 // The phone layout, in a Pixel 7-sized Chromium (see playwright.config.ts).
 import { expect, test, type Page } from '@playwright/test';
-import { expectExportFits, exportFit, iPhoneBleed, mapSettled, open, overlap, pillSides, safariStrip, stubNetwork, swipeUp, textLines, twist, wideFont } from './helpers';
+import { dragTwoFingers, expectExportFits, exportFit, iPhoneBleed, mapSettled, open, openAs, overlap, pillSides, safariStrip, stubNetwork, swipeUp, textLines, twist, wideFont } from './helpers';
 
 test.beforeEach(async ({ page }) => {
   await stubNetwork(page);
@@ -351,6 +351,47 @@ test("keeps the map north up: two fingers twisting on it don't turn it", async (
   // Time for a turn to show.
   await page.waitForTimeout(500);
   expect(await map.getAttribute('data-mark-at')).toBe(before);
+});
+
+test('moves the map with two fingers side by side, dragged down', async ({ page }) => {
+  // The gesture was kept for tilting the map, which is switched off: the two fingers moved nothing. New York and
+  // Stanford shown together make each track a dot, which a move of the map moves.
+  await open(page, 'central-park-loop.nmea', 'stanford-drive-car.nmea');
+  const map = page.locator('.map');
+  await expect(map).toHaveAttribute('data-marks', '2', { timeout: 20_000 });
+  const before = (await map.getAttribute('data-mark-at'))!;
+  const vp = page.viewportSize()!;
+  await dragTwoFingers(page, vp.width / 2, vp.height / 2, 120);
+  await expect(map).not.toHaveAttribute('data-mark-at', before);
+});
+
+test("keeps the list's button above the timeline, when the timeline is shown with the list minimized", async ({ page }) => {
+  // Both start minimized. The timeline, opened first, lay over the button that opens the list: it couldn't be
+  // pressed until the timeline was minimized again.
+  await open(page, 'central-park-loop.nmea');
+  await mapSettled(page);
+  await showTimeline(page);
+  const pill = page.getByRole('button', { name: 'Show the panel' });
+  const box = (await pill.boundingBox())!;
+  expect(overlap(box, (await page.locator('.timeline').boundingBox())!)).toBe(0);
+  const at = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.getAttribute('aria-label'), [box.x + box.width / 2, box.y + box.height / 2]);
+  expect(at).toBe('Show the panel');
+  await pill.click();
+  await expect(page.locator('.panel')).toHaveCount(1);
+});
+
+test('keeps a notice inside the screen when it names a file whose name has nowhere to break', async ({ page }) => {
+  // A long name of letters, digits and underscores can't wrap at a space or a hyphen: the notice kept its whole width
+  // and ran off both sides of the screen, its buttons with it.
+  await openAs(page, 'damaged.nmea', 'recorded_by_the_second_logger_on_the_way_home.nmea');
+  await expect(page.locator('.toasts .toast').first()).toBeVisible();
+  const width = page.viewportSize()!.width;
+  const spans = await page.locator('.toasts .toast, .toasts .toast button').evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return [r.left, r.right]; }));
+  expect(spans.length).toBeGreaterThan(2);
+  for (const [left, right] of spans) {
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(right).toBeLessThanOrEqual(width);
+  }
 });
 
 test('keeps the map credits clear of the Options button, whichever basemap they credit', async ({ page }) => {

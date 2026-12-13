@@ -153,6 +153,8 @@ export function derive(p: ParsedTrack): Derived {
   const moving = new Float32Array(n); // speeds as stored (32-bit), for their spread
   const speedFromFile = n > 0 && withSpeed >= n * 0.5, combined = p.format === 'combined';
   let nm = 0, distanceM = 0, movingS = 0, maxKmh = 0;
+  // Whether any fix has a speed at all: a file that gives every point the same time, and no speeds, has none.
+  let anySpeed = false;
   // Speed at fix j: from the file, or from positions over its neighbors within the same run. It needs the
   // next fix's distance and gap, so it is worked out one fix behind.
   const speedAt = (j: number) => {
@@ -173,6 +175,7 @@ export function derive(p: ParsedTrack): Derived {
     }
     const v = kmh[j];
     if (!(v - v === 0)) return;
+    anySpeed = true;
     if (v > maxKmh) maxKmh = v;
     if (v >= MOVING_KMH) moving[nm++] = v;
   };
@@ -266,7 +269,7 @@ export function derive(p: ParsedTrack): Derived {
     bbox: n ? [w, s, e, nn] : [0, 0, 0, 0],
   };
   const has: Record<MeasureKey, boolean> = {
-    speed: n > 1 && (!timeless || withSpeed > 0), ele: ne > 0, grade: anyGrade, hdop: nh > 0, sats: ns > 0, fix: fixKnown > 0, accel: Number.isFinite(maxAccel),
+    speed: n > 1 && anySpeed && (!timeless || withSpeed > 0), ele: ne > 0, grade: anyGrade, hdop: nh > 0, sats: ns > 0, fix: fixKnown > 0, accel: Number.isFinite(maxAccel),
     hr: nhr > 0, steps: nst > 0, hacc: nha > 0, vacc: nva > 0,
   };
   return {

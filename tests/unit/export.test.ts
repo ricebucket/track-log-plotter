@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { crc32 as nodeCrc32, inflateRawSync } from 'node:zlib';
 import { parseText } from '../../src/parse/index';
+import { nmeaChecksum } from '../../src/parse/nmea';
 import { dec, esc, isoUtc } from '../../src/export/format';
 import { gpxText } from '../../src/export/gpx';
 import { kmlColor, kmlFields, stretches, type KmlLabels } from '../../src/export/kml';
@@ -17,6 +18,7 @@ const LABELS: KmlLabels = {
   fields: { speed: 'Speed (m/s)', course: 'Course (°)', hdop: 'HDOP', vdop: 'VDOP', pdop: 'PDOP', hacc: 'Horizontal accuracy (m)', vacc: 'Vertical accuracy (m)', sats: 'Satellites used', fix: 'Fix type', geoid: 'Geoid separation (m)', accel: 'Acceleration (g)', hr: 'Heart rate (bpm)', steps: 'Steps' },
   fix: (q) => ['', 'GPS', 'Corrected', 'Estimated', 'Entered by hand', 'Simulated'][q],
   presses: 'Button presses',
+  noDates: 'This log gave times of day without dates.',
 };
 const OPTS = { name: 'Morning walk', color: '#5f25df', labels: LABELS, now: new Date(2026, 5, 14, 13, 5, 0) };
 
@@ -157,19 +159,21 @@ describe('a GPX file', () => {
     const text = gpxOf(timeless);
     expect(text).not.toContain('<time>');
     expect(opened(text, 'back.gpx').cols.n).toBe(3);
-    // A heart rate over 255, a course over 360 and an estimated position's type: none has a GPX value. A longitude
-    // of 180 is written as −180, the same meridian.
+    // A heart rate over 255 or of 0 (the extension takes 1 to 255), a course over 360 and an estimated position's
+    // type: none has a GPX value. A longitude of 180 is written as −180, the same meridian; so is one that only
+    // rounds to 180 in the decimals written.
     const tr = load('central-park-loop.nmea');
     const courses = [361, 360, 359.996, 359.99, -1, 0];
-    const c = { ...tr.cols, hr: Float32Array.from(tr.cols.hr, (_, i) => (i === 0 ? 300 : i === 1 ? 72 : NaN)), course: Float32Array.from(tr.cols.course, (v, i) => courses[i] ?? v), fixq: Int8Array.from(tr.cols.fixq, (q, i) => (i === 0 ? 3 : q)), lon: Float64Array.from(tr.cols.lon, (v, i) => (i === 0 ? 180 : v)) };
+    const c = { ...tr.cols, hr: Float32Array.from(tr.cols.hr, (_, i) => (i === 0 ? 300 : i === 1 ? 72 : i === 2 ? 0 : i === 3 ? 0.4 : NaN)), course: Float32Array.from(tr.cols.course, (v, i) => courses[i] ?? v), fixq: Int8Array.from(tr.cols.fixq, (q, i) => (i === 0 ? 3 : q)), lon: Float64Array.from(tr.cols.lon, (v, i) => (i === 0 ? 180 : i === 1 ? 180 - 4e-9 : v)) };
     const odd = gpxOf({ ...tr, cols: c });
     const pts = odd.match(/<trkpt [^>]*>.*?<\/trkpt>/g)!;
     // (Read from the text: the privacy scan would take a longitude written out here for a place.)
-    expect(pts[0].match(/ lon="([^"]+)"/)![1]).toBe(String(-180));
+    expect([pts[0], pts[1]].map((p) => p.match(/ lon="([^"]+)"/)![1])).toEqual([String(-180), String(-180)]);
     expect(pts[0]).not.toMatch(/<gpxtpx:hr>|<gpxtpx:course>|<fix>/);
     expect(pts[1]).toContain('<gpxtpx:hr>72</gpxtpx:hr>');
-    // GPX takes a course from 0 up to, not including, 360: a course of 360 is the same direction as 0, and goes in
-    // as 0, as does one that is 360 to two decimals. One below 0 has no GPX value.
+    expect(pts[2] + pts[3]).not.toContain('<gpxtpx:hr>');
+    // A course of 360 is the same direction as 0, and goes in as 0 (the user's choice), as does one that is 360 to
+    // two decimals. One below 0, or over 360, has no place in the extension.
     const course = (p: string) => p.match(/<gpxtpx:course>([^<]*)</)?.[1] ?? null;
     expect(pts.slice(0, 6).map(course)).toEqual([null, '0', '0', '359.99', null, '0']);
   });
@@ -185,6 +189,15 @@ describe('a KMZ file', () => {
     // Stored as it is where it can't be compressed.
     const stored = await unzip(await buildExport(load('central-park-loop.nmea'), 'kmz', { ...OPTS, compress: false }));
     expect([stored.method, stored.text]).toEqual([0, z.text]);
+  });
+
+  it('says the pieces lie on the ground, for the whole track too, when none of them has heights', async () => {
+    // A log in segments and without heights: each piece was drawn on the ground, under a heading that said the
+    // track's heights are above sea level.
+    const segs = opened(gpx(pt(0, 0) + pt(1, 1)).replace('</trkseg>', '</trkseg><trkseg>' + pt(2, 2) + pt(3, 3)), 'two.gpx');
+    const text = await kmlOf(segs);
+    expect(text).toContain('<gx:MultiTrack>');
+    expect(all(text, /<altitudeMode>([^<]+)<\/altitudeMode>/g)).toEqual(['clampToGround', 'clampToGround', 'clampToGround']);
   });
 
   it('holds the track as a gx:Track, a time and a position for each fix, in the track\'s badge color', async () => {
@@ -259,6 +272,33 @@ describe('a KMZ file', () => {
     expect(all(text, /<gx:SimpleArrayField name="(\w+)"/g)).toEqual(['speed']);
     const back = opened(gpxOf(both, 'A+B Combined Track'), 'back.gpx');
     expect(back.cols.n).toBe(both.cols.n);
+    expect(back.fields).toContain('speed');
+  });
+
+  it('leaves speed out of a combined track\'s file unless every source\'s file records one', async () => {
+    // Where a source records none, the average holds the speed the app worked out from that source's positions:
+    // nothing the app works out goes into a file (the user's rule), so such a combined track exports no speed.
+    const mixed = combine([walk(), walk({ offsetM: 3, seed: 7, speed: false })], 'A+B Combined Track');
+    expect(mixed.cols.speed.some((v) => v === v)).toBe(true);
+    expect(gpxOf(mixed, 'A+B Combined Track')).not.toContain('gpxtpx:speed');
+    const kml = await kmlOf(mixed, { name: 'A+B Combined Track' });
+    expect(all(kml, /<gx:SimpleArrayField name="(\w+)"/g)).not.toContain('speed');
+    // The source keeps its own file's rule: a log that records speed exports it.
+    expect(gpxOf(walk())).toContain('gpxtpx:speed');
+  });
+
+  it('says in the file that a log gave no dates, where its times are only times of day', async () => {
+    // Such a log is read from January 1, 1970. Its file was dated so with nothing to say that the date is made up.
+    const sentence = (body: string) => `$${body}*${nmeaChecksum(body)}`;
+    const undated = opened([0, 1, 2].map((k) => sentence(`GPGGA,13050${k}.00,4046.8${k}00,N,07357.9900,W,1,08,1.0,25.0,M,-34.0,M,,`)).join('\n') + '\n', 'no-dates.nmea');
+    expect(undated.notes.some((n) => n.kind === 'noDate')).toBe(true);
+    const gpxFile = new TextDecoder().decode(await (await buildExport(undated, 'gpx', OPTS)).arrayBuffer());
+    expect(gpxFile).toContain(`<metadata><name>Morning walk</name><desc>${LABELS.noDates}</desc></metadata>`);
+    expect(await kmlOf(undated)).toContain(`<description>${LABELS.noDates}</description>`);
+    // A log with dates says nothing of the kind.
+    const dated = load('central-park-loop.nmea');
+    expect(new TextDecoder().decode(await (await buildExport(dated, 'gpx', OPTS)).arrayBuffer())).not.toContain('<desc>');
+    expect(await kmlOf(dated)).not.toContain('<description>');
   });
 });
 

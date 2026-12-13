@@ -107,7 +107,10 @@ describe('big GPX and NMEA logs', () => {
     const noDollar = nmeaSentence('GPRMC,080000.00,A,4046.87200,N,07357.99000,W,5.20,123.0,140626,13.1,W,A') + '\n'
       + Array.from({ length: 100_000 }, (_, i) => `noise ${i} without a sentence start`).join('\n') + '\n';
     const noStar = Array.from({ length: 100_000 }, (_, i) => `$GPTXT,01,01,02,line ${i} has no checksum`).join('\n') + '\n';
-    for (const text of [noDollar, noStar]) {
+    // Nor a * after lines that are read a second time, without their stray bytes: that second reading forgot where
+    // the searches had got to, so every such line searched the rest of the file again (30 s for 6 MB).
+    const strayNoStar = Array.from({ length: 150_000 }, (_, i) => `$GPTXT,01,01,02,line ${i} has a stray \u0001 byte`).join('\n') + '\n';
+    for (const text of [noDollar, noStar, strayNoStar]) {
       let n = -1;
       const ms = time(() => { n = parseNmea(text).cols.n; });
       expect(n).toBeLessThanOrEqual(1);
@@ -119,7 +122,7 @@ describe('big GPX and NMEA logs', () => {
 describe('exporting a long log', () => {
   const labels: KmlLabels = {
     fields: { speed: 'Speed', course: 'Course', hdop: 'HDOP', vdop: 'VDOP', pdop: 'PDOP', hacc: 'H', vacc: 'V', sats: 'Satellites', fix: 'Fix type', geoid: 'Geoid', accel: 'g', hr: 'HR', steps: 'Steps' },
-    fix: () => 'GPS', presses: 'Button presses',
+    fix: () => 'GPS', presses: 'Button presses', noDates: 'No dates',
   };
 
   it('writes 300,000 fixes (60 MB of NMEA) as GPX and as KMZ in about a second each', async () => {

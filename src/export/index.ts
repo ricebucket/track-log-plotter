@@ -4,6 +4,7 @@ import type { LoadedTrack } from '../model/types';
 import { gpxText } from './gpx';
 import { kmlText, type KmlLabels } from './kml';
 import { OneFileZip } from './zip';
+import { withoutDates } from './rules';
 
 export type ExportKind = 'gpx' | 'kmz';
 
@@ -55,7 +56,7 @@ export const MIME: Record<ExportKind, string> = { gpx: 'application/gpx+xml', km
 
 /** Makes the file. Cancelled through `signal`, it stops with an AbortError. */
 export async function buildExport(track: LoadedTrack, kind: ExportKind, o: ExportOptions): Promise<Blob> {
-  const pieces = kind === 'gpx' ? gpxText(track, o.name) : kmlText(track, o.name, o.color, o.labels);
+  const pieces = kind === 'gpx' ? gpxText(track, o.name, withoutDates(track) ? o.labels.noDates : '') : kmlText(track, o.name, o.color, o.labels);
   let last = performance.now();
   const breathe = async (done: number) => {
     if (performance.now() - last < SLICE_MS) return;
