@@ -12,7 +12,7 @@
 - **构建、测试和代码检查工具放在上级文件夹中：** Node 会在那里找到它们。在此处只用 `npm install --omit=dev` 安装应用本身的库，工具则装在上级文件夹中：
 
   ```sh
-  npm install vite @preact/preset-vite vitest @vitest/coverage-v8 happy-dom @testing-library/preact fast-check oxlint typescript @playwright/test @axe-core/playwright @types/node
+  npm install vite vitest @vitest/coverage-v8 happy-dom @testing-library/preact fast-check oxlint typescript @playwright/test @axe-core/playwright @types/node
   ```
 
 - **浏览器测试用的浏览器：** 每个 Playwright 版本运行一次 `npx playwright install chromium`。

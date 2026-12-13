@@ -12,7 +12,7 @@ You need a current Node.js: the minimum is `engines` in package.json.
 - **Build, test and lint tools in a parent folder:** Node finds them there. Install only the app's own libraries here with `npm install --omit=dev`, and the tools in the parent folder:
 
   ```sh
-  npm install vite @preact/preset-vite vitest @vitest/coverage-v8 happy-dom @testing-library/preact fast-check oxlint typescript @playwright/test @axe-core/playwright @types/node
+  npm install vite vitest @vitest/coverage-v8 happy-dom @testing-library/preact fast-check oxlint typescript @playwright/test @axe-core/playwright @types/node
   ```
 
 - **Browser for the browser tests:** run `npx playwright install chromium` once for each Playwright version.
