@@ -167,12 +167,12 @@ describe('translations', () => {
 
   it('says how long the longest gap lasts, as the Duration row writes a time', () => {
     const note = (lang: Lang, count: number, longestS: number) => { S.lang.value = lang; return noteText({ kind: 'gaps', count, longestS }); };
-    expect(note('en', 1, 45)).toMatch(/^1 gap\b(?!.*longest).*\b0:45\b/);
+    expect(note('en', 1, 45)).toMatch(/^1 gap\b(?!.*longest).*\b0:00:45\b/);
     expect(note('en', 2, 43_210.4)).toMatch(/^2 gaps\b.*\blongest\b.*\b12:00:10\b/);
-    expect(note('en', 1500, 600)).toMatch(/^1,500 gaps\b.*\b10:00\b/);
+    expect(note('en', 1500, 600)).toMatch(/^1,500 gaps\b.*\b0:10:00\b/);
     expect(note('zh', 2, 43_210.4)).toMatch(/最长.*12:00:10/);
     // One gap: how long it lasts, not "the longest", in Chinese too.
-    expect(note('zh', 1, 45)).toMatch(/^(?!.*最长).*0:45/);
+    expect(note('zh', 1, 45)).toMatch(/^(?!.*最长).*\b0:00:45\b/);
     S.lang.value = 'en';
   });
 

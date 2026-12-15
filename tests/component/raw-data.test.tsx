@@ -123,7 +123,7 @@ describe('a log without times', () => {
     expect(summary('Date')).toBe('No times');
     expect([summary('Points'), summary('Fixes')]).toEqual(['4', null]);
     expect(summary('Distance')).toMatch(/ km$/);
-    for (const gone of ['Time', 'Duration', 'Moving time', 'Avg speed', 'Max speed']) expect(summary(gone), gone).toBeNull();
+    for (const gone of ['Time', 'Duration', 'Moving time', 'Avg speed', 'Top speed', 'Top recorded speed']) expect(summary(gone), gone).toBeNull();
     const presses = screen.getByRole('region', { name: 'Button presses' });
     expect(presses.textContent).toBe('Button presses#1Bench');
     expect(within(presses).queryByRole('button')).toBeNull();

@@ -76,10 +76,42 @@ describe('computed values', () => {
     const labels = [...kv.querySelectorAll('dt')].map((dt) => ({ name: dt.firstChild?.textContent, computed: !!dt.querySelector('.computed-btn') }));
     expect(labels.find((l) => l.name === 'Date')!.computed).toBe(false);
     expect(labels.find((l) => l.name === 'Time')!.computed).toBe(false);
-    for (const name of ['Duration', 'Moving time', 'Distance', 'Avg speed', 'Top speed', 'Climb', 'Elevation', 'Fixes', 'Median HDOP', 'Median satellites', 'Corrected fixes']) {
+    for (const name of ['Duration', 'Moving time', 'Distance', 'Avg speed', 'Top recorded speed', 'Climb', 'Elevation', 'Fixes', 'Median HDOP', 'Median satellites', 'Corrected fixes']) {
       expect(labels.find((l) => l.name === name), name).toMatchObject({ computed: true });
     }
     expect(computedButtons(kv).some((b) => b.getAttribute('aria-label')!.includes(explain.climb()))).toBe(true);
+  });
+
+  it("calls the top speed recorded only where it is the log's own, and both speeds say where they come from", () => {
+    // A logger standing still: its positions jumped, so the average (distance over moving time, from positions) came
+    // out above the top speed (the highest the log records), and nothing said the two come from different places.
+    S.addLoaded([load('stanford-drive-car.nmea'), load('stanford-drive-phone.gpx'), noSpeedTrack()]);
+    const [car, phone, noSpeed] = S.items.value.map((x) => x.id);
+    render(<App Map={NoMap} />);
+    act(() => { S.startSelect(); S.toggleTick(car); S.toggleTick(phone); S.combineTicked(); });
+    const combined = S.items.value.find((x) => x.track.format === 'combined')!.id;
+    /** The properties page's rows: each label, with what its calculator says. */
+    const rows = (id: string) => {
+      act(() => S.openDetails(id));
+      return new Map([...document.querySelectorAll('.kv dt')].map((dt) => [dt.firstChild?.textContent, dt.querySelector('.computed-btn')?.getAttribute('aria-label') ?? '']));
+    };
+    const recorded = rows(car);
+    expect([...recorded.keys()]).toContain(S.t('stat.maxSpeedRecorded'));
+    expect([...recorded.keys()]).not.toContain(S.t('stat.maxSpeed'));
+    expect(recorded.get(S.t('stat.maxSpeedRecorded'))).toContain(S.t('computed.maxSpeedRecorded'));
+    expect(recorded.get(S.t('stat.avgSpeed'))).toContain(S.t('computed.avgSpeedRecorded'));
+    // Speeds worked out from positions, as the average is, or blended from a combined track's logs: no "recorded".
+    for (const id of [noSpeed, combined]) {
+      const r = rows(id);
+      expect([...r.keys()], id).not.toContain(S.t('stat.maxSpeedRecorded'));
+      expect([...r.keys()], id).toContain(S.t('stat.maxSpeed'));
+      expect(r.get(S.t('stat.maxSpeed')), id).toContain(id === combined ? S.t('computed.combinedSpeed') : explain.speedDerived());
+      expect(r.get(S.t('stat.avgSpeed')), id).not.toContain(S.t('computed.avgSpeedRecorded'));
+    }
+    // The track card's average says so too.
+    act(() => { S.page.value = { kind: 'tracks' }; S.select(car); });
+    const card = document.querySelector('.track-inline .stats') as HTMLElement;
+    expect(computedButtons(card).some((b) => b.getAttribute('aria-label')!.includes(S.t('computed.avgSpeedRecorded')))).toBe(true);
   });
 
   it('says when speed is worked out from positions', () => {

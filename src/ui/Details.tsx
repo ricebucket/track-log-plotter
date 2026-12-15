@@ -9,7 +9,7 @@ import { formatName, noteText, originalName, problemBody, problemTitle, trackTag
 import { Badge } from './Badge';
 import { IconBack, IconChevronRight, IconFlag, IconWarn } from './icons';
 import { Computed } from './Computed';
-import { explain } from './computedText';
+import { explain, speedRecorded } from './computedText';
 import { isCombined, type ComboTrack } from '../combine/combine';
 import { SourceBadge, sourceNames, sourceTitles } from './Combined';
 import { focusAfterRender, rowButton } from './hooks';
@@ -113,8 +113,9 @@ export function Details({ id }: { id: string }) {
     [t('details.duration'), fmtDuration(st.durationS), explain.duration()],
     [t('stat.moving'), fmtDuration(st.movingS), explain.moving()],
     [t('stat.distance'), `${fmtDistance(st.distanceM, u, loc)} ${km}`, explain.distance()],
-    [t('stat.avgSpeed'), `${fmtSpeed(st.avgKmh, u, loc)} ${unitOf('speed')}`, explain.avgSpeed()],
-    [t('stat.maxSpeed'), `${fmtSpeed(st.maxKmh, u, loc)} ${unitOf('speed')}`, isCombined(tr) ? t('computed.combinedSpeed') : explain.maxSpeed(!tr.derived.speedFromFile, tr)],
+    [t('stat.avgSpeed'), `${fmtSpeed(st.avgKmh, u, loc)} ${unitOf('speed')}`, explain.avgSpeed(tr)],
+    // Named as recorded only where it is the highest of the speeds the log records, not one worked out or blended.
+    [speedRecorded(tr) ? t('stat.maxSpeedRecorded') : t('stat.maxSpeed'), `${fmtSpeed(st.maxKmh, u, loc)} ${unitOf('speed')}`, isCombined(tr) ? t('computed.combinedSpeed') : explain.maxSpeed(!tr.derived.speedFromFile, tr)],
   ];
   if (st.climbM !== null) rows.push([t('stat.climb'), `${fmtEle(st.climbM, u, loc)} ${unitOf('ele')}`, explain.climb()]);
   if (st.minEle !== null && st.maxEle !== null) rows.push([t('stat.eleRange'), `${fmtEle(st.minEle, u, loc)}–${fmtEle(st.maxEle, u, loc)} ${unitOf('ele')}`, explain.eleRange()]);

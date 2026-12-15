@@ -60,14 +60,14 @@ describe("the speed unit of a file that doesn't say it", () => {
     S.addLoaded([slowWalk()]);
     S.openDetails(idOf('A'));
     render(<App Map={NoMap} />);
-    expect(summary('Top speed')).toBe('16.9 km/h');
+    expect(summary('Top recorded speed')).toBe('16.9 km/h');
     expect(summary('Avg speed')).toBe('4.7 km/h');
     // The note names the unit it was read in, then the one picked.
     expect(unitNotes()).toEqual([expect.stringContaining('m/s')]);
     const kmh = unitButton('km/h');
     kmh.focus();
     fireEvent.click(kmh);
-    expect(summary('Top speed')).toBe('4.7 km/h');
+    expect(summary('Top recorded speed')).toBe('4.7 km/h');
     expect(summary('Avg speed')).toBe('4.7 km/h');
     expect(pressed()).toEqual(['km/h']);
     expect(unitNotes()).toEqual([expect.stringContaining('km/h')]);
@@ -76,9 +76,9 @@ describe("the speed unit of a file that doesn't say it", () => {
     expect(document.activeElement).toBe(unitButton('km/h'));
     // In miles an hour, as the summary shows every speed.
     fireEvent.click(unitButton('mph'));
-    expect(summary('Top speed')).toBe('7.6 km/h');
+    expect(summary('Top recorded speed')).toBe('7.6 km/h');
     act(() => { S.units.value = 'imperial'; });
-    expect(summary('Top speed')).toBe('4.7 mph');
+    expect(summary('Top recorded speed')).toBe('4.7 mph');
   });
 
   it('keeps the name, the color settings and the selection of the track', () => {
@@ -90,7 +90,7 @@ describe("the speed unit of a file that doesn't say it", () => {
     S.openDetails(idOf('B'));
     render(<App Map={NoMap} />);
     fireEvent.click(unitButton('km/h'));
-    expect(summary('Top speed')).toBe('4.7 km/h');
+    expect(summary('Top recorded speed')).toBe('4.7 km/h');
     expect(document.querySelector('.details-name .track-name')!.textContent).toBe('Morning walk');
     expect(S.items.value[1]).toMatchObject({ letter: 'B', customName: 'Morning walk', color: 'none', halo: 'speed', vis: true });
     expect(S.selected.value!.letter).toBe('B');

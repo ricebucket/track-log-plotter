@@ -36,13 +36,12 @@ export function fmtDistance(m: number, u: Units, locale: string): string {
   return fmtNum(v, locale, v < 100 ? 1 : 0, v < 100 ? 1 : 0);
 }
 
-/** "1:02:03" or "2:03". */
+/** "1:02:03", and "0:07:36" under an hour: always with hours, so minutes and seconds can't be read as hours and minutes. */
 export function fmtDuration(s: number): string {
   if (!Number.isFinite(s)) return '–';
   const t = Math.round(Math.abs(s));
   const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = t % 60;
-  const mm = h ? String(m).padStart(2, '0') : String(m);
-  return (s < 0 ? '−' : '') + (h ? `${h}:` : '') + `${mm}:${String(sec).padStart(2, '0')}`;
+  return `${s < 0 ? '−' : ''}${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
 }
 
 export function fmtBytes(b: number, locale: string): string {

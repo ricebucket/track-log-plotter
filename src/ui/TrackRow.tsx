@@ -195,7 +195,7 @@ function TrackDetailsInline({ item }: { item: TrackItem }) {
     { label: t('stat.distance'), value: fmtDistance(st.distanceM, u, loc), unit: u === 'imperial' ? t('unit.mi') : t('unit.km'), hint: explain.distance() },
     // Without times there's no moving time, nor an average speed over it.
     { label: t('stat.moving'), value: item.track.timeless ? '–' : fmtDuration(st.movingS), unit: '', hint: explain.moving() },
-    { label: t('stat.avgSpeed'), value: item.track.timeless ? '–' : fmtSpeed(st.avgKmh, u, loc), unit: item.track.timeless ? '' : unitOf('speed'), hint: explain.avgSpeed() },
+    { label: t('stat.avgSpeed'), value: item.track.timeless ? '–' : fmtSpeed(st.avgKmh, u, loc), unit: item.track.timeless ? '' : unitOf('speed'), hint: explain.avgSpeed(item.track) },
   ];
   return (
     <div class="track-inline">

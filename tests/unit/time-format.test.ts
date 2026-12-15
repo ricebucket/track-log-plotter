@@ -93,9 +93,12 @@ describe('formatting', () => {
   });
 
   it('formats durations, sizes and shares', () => {
-    expect(fmtDuration(65)).toBe('1:05');
+    // Always with hours: 7 minutes 36 seconds read "7:36", which was taken for 7 hours 36 minutes.
+    expect(fmtDuration(456)).toBe('0:07:36');
+    expect(fmtDuration(65)).toBe('0:01:05');
     expect(fmtDuration(3723)).toBe('1:02:03');
-    expect(fmtDuration(-30)).toBe('−0:30');
+    expect(fmtDuration(145_297)).toBe('40:21:37');
+    expect(fmtDuration(-30)).toBe('−0:00:30');
     expect(fmtBytes(512, 'en-US')).toBe('512 B');
     expect(fmtBytes(420_000, 'en-US')).toBe('410 KB');
     expect(fmtPercent(0.256, 'en-US')).toBe('26%');

@@ -13,6 +13,14 @@ function speedDerived(track?: LoadedTrack): string {
   return t('computed.speedDerived');
 }
 
+/**
+ * Whether a track's speeds are the ones its log records, the logger's own, while its average speed is worked out
+ * from positions: a log with times whose file gives speed. Not a combined track: its speed is a blend of its logs'.
+ */
+export function speedRecorded(track: LoadedTrack): boolean {
+  return track.derived.speedFromFile && track.format !== 'combined' && !track.timeless;
+}
+
 const eleText = (m: number) => `${fmtEle(m, units.value, locale.value)} ${unitOf('ele')}`;
 
 /** A measure's description in the settings sheet; grade's says the distance it's worked out over, in the units in use. */
@@ -24,8 +32,9 @@ export const explain = {
   distance: () => t('computed.distance'),
   duration: () => t('computed.duration'),
   moving: () => t('computed.moving', { speed: `${fmtSpeed(MOVING_KMH, units.value, locale.value)} ${unitOf('speed')}` }),
-  avgSpeed: () => t('computed.avgSpeed'),
-  maxSpeed: (derived: boolean, track?: LoadedTrack) => (derived ? sentences(t('computed.maxSpeed'), speedDerived(track)) : t('computed.maxSpeed')),
+  // Where the log records speed, both say that the average comes from positions and the top speed from the log.
+  avgSpeed: (track?: LoadedTrack) => (track && speedRecorded(track) ? t('computed.avgSpeedRecorded') : t('computed.avgSpeed')),
+  maxSpeed: (derived: boolean, track?: LoadedTrack) => (derived ? sentences(t('computed.maxSpeed'), speedDerived(track)) : t('computed.maxSpeedRecorded')),
   speedDerived: (track?: LoadedTrack) => speedDerived(track),
   grade: () => t('computed.grade', { distance: eleText(GRADE_HALF_WINDOW * 2), s: ELE_SMOOTH_S * 2 }),
   climb: () => t('computed.climb', { s: ELE_SMOOTH_S * 2, height: eleText(CLIMB_HYSTERESIS) }),
