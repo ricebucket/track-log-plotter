@@ -30,7 +30,7 @@ The files hold what the log holds, nothing the app works out:
 Two things in the files are the app's own work:
 
 - **Acceleration.** A log's motion-sensor readings (three axes, several a second) are in neither file. The KMZ's `accel` is the strongest reading in each fix's second, as the app shows it.
-- **Combined tracks.** A combined track is worked out from its sources, so everything in its file is: a point each second, its position, height, speed and course averaged from the sources as in the app. Its speed is in the file only when every source's file records speed: where one doesn't, the average holds the speed worked out from that source's positions, and is left out. Its sources' button presses come with it, each at its own place. A combined track has no DOPs, satellites or fix type, and is one segment.
+- **Combined tracks.** A combined track is worked out from its sources, so everything in its file is: a point each second, its position, height, speed and course averaged from the sources as in the app. A point's speed is in the file only where every source in that second's average has a recorded speed (at a fix, or between two fixes that both have one): where one of them has a speed worked out from its positions, the point is written without a speed. A source that isn't in the average there, in a gap or left out, changes nothing. Its sources' button presses come with it, each at its own place. A combined track has no DOPs, satellites or fix type, and is one segment.
 
 ## GPX
 

@@ -373,24 +373,27 @@ describe('tracks panel', () => {
     expect(document.querySelector('.tooltip')).toBeNull();
   });
 
-  it('draws the halo samples on the ground of a dark basemap, where a lone track\'s halo is white', () => {
-    // On the white card, and in the fix card, the white halo didn't show: the legend had the line alone.
+  it('draws the halo in the legend and the fix card so that it shows on the card, whatever the basemap', () => {
+    // On a dark basemap a lone track's halo is white: drawn so on the white card, the legend had the line alone. A dark
+    // patch behind each sample, tried next, read as a dark ring around the halo. The samples now look as they do on a
+    // light basemap: the halo's widths are what the legend tells.
     loadFixtures('central-park-loop.nmea');
     S.cursorT.value = S.items.value[0].track.cols.t[100];
     tipXY.value = { x: 600, y: 300 };
     render(<App Map={NoMap} />);
-    const grounds = (where: string) => [...document.querySelectorAll(`${where} svg`)].map((svg) => svg.querySelector('rect')?.getAttribute('fill') ?? null);
-    // Dark enough for a white halo to show on it.
-    const isDark = (c: string | null) => c !== null && [1, 3, 5].every((k) => parseInt(c.slice(k, k + 2), 16) < 128);
-    expect(grounds('.halo-key').length).toBeGreaterThan(1);
-    expect([...grounds('.halo-key'), ...grounds('.tip-halo')].every((c) => c === null)).toBe(true);
+    /** Each sample: whether anything lies behind it, and its halo's color and opacity (the first stroke drawn). */
+    const halos = (where: string) => [...document.querySelectorAll(`${where} svg`)].map((svg) => {
+      const halo = svg.querySelector('path')!;
+      return [svg.querySelector('rect') !== null, halo.getAttribute('stroke'), halo.getAttribute('stroke-opacity')];
+    });
+    const light = { key: halos('.halo-key'), card: halos('.tip-halo') };
+    expect([light.key.length > 1, light.card.length]).toEqual([true, 1]);
+    for (const [patch, color] of [...light.key, ...light.card]) expect([patch, color === '#ffffff']).toEqual([false, false]);
     for (const id of ['dark', 'satellite', 'hybrid'] as const) {
       act(() => { S.basemap.value = id; });
-      expect(grounds('.halo-key').every(isDark), `${id}: the card`).toBe(true);
-      expect(grounds('.tip-halo').every(isDark) && grounds('.tip-halo').length === 1, `${id}: the fix card`).toBe(true);
+      expect(halos('.halo-key'), `${id}: the card`).toEqual(light.key);
+      expect(halos('.tip-halo'), `${id}: the fix card`).toEqual(light.card);
     }
-    act(() => { S.basemap.value = 'osm'; });
-    expect([...grounds('.halo-key'), ...grounds('.tip-halo')].every((c) => c === null)).toBe(true);
   });
 
   it('highlights the measures on the color and the halo in the fix card', () => {

@@ -6,7 +6,7 @@
 import type { Columns, LoadedTrack } from '../model/types';
 import { dec, esc, isoUtc } from './format';
 import { PIECE } from './gpx';
-import { holdsSpeed, withoutDates } from './rules';
+import { speedsToWrite, withoutDates } from './rules';
 
 /** The per-fix values a KMZ can carry, in the order they're listed. */
 export const KML_FIELDS = ['speed', 'course', 'hdop', 'vdop', 'pdop', 'hacc', 'vacc', 'sats', 'fix', 'geoid', 'accel', 'hr', 'steps'] as const;
@@ -75,8 +75,9 @@ export function kmlColor(hex: string): string {
 export function* kmlText(track: LoadedTrack, name: string, color: string, labels: KmlLabels): Generator<[string, number]> {
   const c = track.cols, n = c.n;
   const timed = !track.timeless;
-  const speeds = holdsSpeed(track);
-  const fields = timed ? kmlFields(c).filter((k) => k !== 'speed' || speeds) : [];
+  // Speed, where a combined track has one to write at any fix (see speedsToWrite).
+  const speeds = speedsToWrite(track);
+  const fields = timed ? kmlFields(c).filter((k) => k !== 'speed' || !speeds || speeds.includes(1)) : [];
   const parts = stretches(c);
   const title = esc(name);
   let head = '<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">\n'
@@ -148,7 +149,8 @@ export function* kmlText(track: LoadedTrack, name: string, color: string, labels
         // the value has an empty one, so each value stays beside its fix.
         let last = NaN, text = '';
         for (let i = from; i < to; i++) {
-          const v = a[i];
+          // A speed that isn't to be written is no value here: an empty one, beside its fix.
+          const v = k === 'speed' && speeds && !speeds[i] ? NaN : a[i];
           if (v !== last) {
             last = v;
             text = k === 'fix' ? (v > 0 ? `<gx:value>${esc(labels.fix(v))}</gx:value>\n` : '<gx:value/>\n')

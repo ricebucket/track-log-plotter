@@ -7,7 +7,7 @@ import { buildScale, type Scale } from '../color/scale';
 import { eleFactor, speedFactor, type Units } from '../format';
 import { clockShift, isValidZone, type ZoneSel } from '../time/zones';
 import type { BasemapId } from '../map/basemaps';
-import { BASEMAP_IDS, BASEMAPS, isDarkBasemap } from '../map/basemaps';
+import { BASEMAP_IDS, isDarkBasemap } from '../map/basemaps';
 import { parseFile } from '../parse/client';
 import { rereadSpeeds } from '../parse/units';
 import { derive } from '../derive/derive';
@@ -99,11 +99,6 @@ export const selected = computed(() => items.value.find((x) => x.id === selected
  */
 export const selectedTrackId = computed(() => selected.value?.id ?? null);
 export const dark = computed(() => isDarkBasemap(basemap.value));
-/**
- * The ground a sample of a track's line and halo is drawn on, in the list and the fix card: a dark basemap's own tone,
- * or none on a light one. A halo made for a dark map is light (white, for a lone track): on a white card it didn't show.
- */
-export const sampleGround = computed(() => (dark.value ? BASEMAPS[basemap.value].thumb.land : null));
 
 /** Offsets that line the visible tracks up on the timeline (see alignOffsets). */
 export const offsets = computed(() => alignOffsets(timedVisible.value, selected.value?.id ?? ''));

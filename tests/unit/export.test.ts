@@ -9,7 +9,8 @@ import { gpxText } from '../../src/export/gpx';
 import { kmlColor, kmlFields, stretches, type KmlLabels } from '../../src/export/kml';
 import { buildExport, exportKinds, exportName } from '../../src/export/index';
 import { crc32 } from '../../src/export/zip';
-import { combineTracks } from '../../src/combine/combine';
+import { combineTracks, Use, type ComboTrack } from '../../src/combine/combine';
+import { derive } from '../../src/derive/derive';
 import type { LoadedTrack } from '../../src/model/types';
 import { load } from '../helpers/fixtures';
 import { walk } from '../helpers/walks';
@@ -275,16 +276,50 @@ describe('a KMZ file', () => {
     expect(back.fields).toContain('speed');
   });
 
-  it('leaves speed out of a combined track\'s file unless every source\'s file records one', async () => {
-    // Where a source records none, the average holds the speed the app worked out from that source's positions:
-    // nothing the app works out goes into a file (the user's rule), so such a combined track exports no speed.
-    const mixed = combine([walk(), walk({ offsetM: 3, seed: 7, speed: false })], 'A+B Combined Track');
-    expect(mixed.cols.speed.some((v) => v === v)).toBe(true);
-    expect(gpxOf(mixed, 'A+B Combined Track')).not.toContain('gpxtpx:speed');
+  it('writes a combined track\'s speed only at the points where every source in the average records one', async () => {
+    // Where a source records none, the average holds the speed the app worked out from that source's positions, and
+    // nothing the app works out goes into a file (the user's rule). The rule was first kept log by log, a log counting
+    // as recording speed when half its fixes had one: at its other fixes, worked-out speeds still reached the file.
+    /** Whether each point of the track's GPX has a speed. */
+    const speeds = (tr: LoadedTrack) => gpxOf(tr, 'A+B Combined Track').match(/<trkpt [^>]*>.*?<\/trkpt>/g)!.map((pt1) => pt1.includes('<gpxtpx:speed>'));
+    const usedAt = (c: ReturnType<typeof combine>, k: number) => (i: number) => (c as ComboTrack).combo.use[k][i] === Use.Used;
+
+    // One source records speed all along; the other at all its fixes but those from 100 s to 150 s.
+    const whole = walk({ offsetM: 3, seed: 7 });
+    const blanked = { ...whole, cols: { ...whole.cols, speed: Float32Array.from(whole.cols.speed, (v, i) => (i >= 100 && i < 150 ? NaN : v)) } };
+    const partial: LoadedTrack = { ...blanked, derived: derive(blanked) };
+    expect(partial.derived.speedFromFile).toBe(true);
+    const mixed = combine([walk(), partial], 'A+B Combined Track');
+    const has = speeds(mixed);
+    expect(has).toHaveLength(mixed.cols.n);
+    // No speed where the second source is in the average with a speed worked out for it; one everywhere else.
+    // No speed where the second source is in the average with a speed worked out for it; one everywhere else. (The
+    // clocks are lined up to a fraction of a second, so at each end of the stretch a second lies between a fix with
+    // a recorded speed and one without: not recorded.)
+    const inside = Array.from({ length: 46 }, (_, k) => 102 + k);
+    expect(inside.map((i) => has[i])).toEqual(inside.map((i) => !usedAt(mixed, 1)(i)));
+    expect([has.slice(0, 98).every(Boolean), inside.filter((i) => has[i]).length < 10, has.slice(152).every(Boolean)]).toEqual([true, true, true]);
+    // The app goes on showing a speed there. The KMZ leaves those values empty, each still beside its fix.
+    expect(mixed.cols.speed.slice(100, 150).every((v) => v === v)).toBe(true);
     const kml = await kmlOf(mixed, { name: 'A+B Combined Track' });
-    expect(all(kml, /<gx:SimpleArrayField name="(\w+)"/g)).not.toContain('speed');
-    // The source keeps its own file's rule: a log that records speed exports it.
-    expect(gpxOf(walk())).toContain('gpxtpx:speed');
+    const values = kml.slice(kml.indexOf('<gx:SimpleArrayData name="speed">')).split('</gx:SimpleArrayData>')[0].match(/<gx:value(\/>|>[^<]*<\/gx:value>)/g)!;
+    expect(values.map((v) => v !== '<gx:value/>')).toEqual(has);
+
+    // A source that records no speed keeps it out wherever it is in the average: here, everywhere but in its own
+    // gap, where the other source's recorded speed is all the average holds.
+    const gapped = combine([walk(), walk({ offsetM: 3, seed: 7, speed: false, gap: [200, 250] })], 'A+B Combined Track');
+    const inGap = speeds(gapped);
+    expect(inGap).toEqual(inGap.map((_, i) => !usedAt(gapped, 1)(i)));
+    expect([inGap.slice(5, 190).some(Boolean), inGap.slice(210, 240).every(Boolean)]).toEqual([false, true]);
+    // With no speed to write anywhere, the KMZ lists no speed at all.
+    const none = await kmlOf(combine([walk({ speed: false }), walk({ offsetM: 3, seed: 7, speed: false })], 'A+B Combined Track'));
+    expect(all(none, /<gx:SimpleArrayField name="(\w+)"/g)).not.toContain('speed');
+
+    // A logger with a fix every 5 s, each with its speed: between two of them its speed runs from one recorded speed
+    // to the next, and counts as recorded.
+    expect(speeds(combine([walk(), walk({ offsetM: 3, seed: 7, step: 5 })], 'A+B Combined Track')).every(Boolean)).toBe(true);
+    // A log's own file keeps every speed it records.
+    expect(speeds(partial).filter(Boolean)).toHaveLength(partial.cols.n - 50);
   });
 
   it('says in the file that a log gave no dates, where its times are only times of day', async () => {

@@ -40,7 +40,8 @@ function drawnAt(item: TrackItem, i: number) {
     const k = stepOfFix(halo);
     haloWidth = k < 0 ? 0 : haloExtra(S.scaleFor(item.track, halo).steps)[k];
   }
-  return { color, halo, line, haloWidth, haloStyle: haloStyle(item.fam, dark, single), casing: dark ? CASING.dark : CASING.light };
+  // The halo as a light map draws it, whatever the basemap: the card is light, and a dark map's halo wouldn't show on it.
+  return { color, halo, line, haloWidth, haloStyle: haloStyle(item.fam, false, single), casing: dark ? CASING.dark : CASING.light };
 }
 
 /** Room left between the fix card and the timeline (or the window's bottom edge). */
@@ -149,7 +150,6 @@ export function Tooltip() {
                 {asHalo && (
                   <span class="tip-halo" title={t('inspect.haloHere')}>
                     <svg width="20" height="16" viewBox="0 0 20 16" aria-hidden="true">
-                      {S.sampleGround.value && <rect width="20" height="16" rx="4" fill={S.sampleGround.value} />}
                       <path d="M4 8H16" stroke={look.haloStyle.color} stroke-opacity={Math.min(1, look.haloStyle.opacity * 2.4)} stroke-width={6.5 + look.haloWidth * 0.35} stroke-linecap="round" />
                       <path d="M4 8H16" stroke={look.casing} stroke-width="4.2" stroke-linecap="round" />
                       <path d="M4 8H16" stroke={look.line} stroke-width="2.6" stroke-linecap="round" />

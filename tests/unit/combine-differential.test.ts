@@ -29,6 +29,8 @@ type EleOffset = { from: number; to: number; m: number } | null;
 interface Src {
   t: Float64Array; x: Float64Array; y: Float64Array;
   now: Float64Array; v: Float64Array; course: Float32Array; ele: Float32Array;
+  /** Which speeds are the file's own: the module's, for its exported files; nothing here reads it. */
+  rec: Uint8Array;
   standard: boolean; medH: number; n: number;
   /** 1 where the log has a gap before a fix: it is never drawn across one. */
   gap: Uint8Array;
@@ -61,7 +63,7 @@ function toSrc(tr: LoadedTrack, lat0: number, lon0: number): Src {
   }
   // Accuracy over time, and what it's measured against: kept since the log loaded.
   const hasH = tr.fields.includes('hdop');
-  return { t: c.t, x, y, now: d.accuracy, v, course: c.course, ele: c.ele, standard: hasH && !d.hdopRelative, medH: d.hdopBase, n, gap: d.gap };
+  return { t: c.t, x, y, now: d.accuracy, v, rec: new Uint8Array(n), course: c.course, ele: c.ele, standard: hasH && !d.hdopRelative, medH: d.hdopBase, n, gap: d.gap };
 }
 
 // ---------------------------------------------------------------- 1. clocks

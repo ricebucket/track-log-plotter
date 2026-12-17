@@ -3,13 +3,14 @@ import type { LoadedTrack } from '../model/types';
 import { isCombined } from '../combine/combine';
 
 /**
- * Whether a track's file holds its speeds. A log's own speeds always go in. A combined track's speed is an average
- * of its sources' speeds, and where a source's file records none, the speed worked out from that source's positions
- * is what goes into the average: so it is written only when every source's file records speed (the user's choice:
- * nothing the app works out goes into a file).
+ * Per fix, whether a track's speed there goes into a file (1), or null where every speed does. A log's own speeds
+ * always do. A combined track's speed is an average of its sources' speeds, and at a second where a source in that
+ * average has no recorded speed, the average holds one the app worked out from that source's positions: nothing the
+ * app works out goes into a file (the user's rule), so that point is written without a speed. A source that isn't in
+ * the average there (in a gap, or left out) changes nothing.
  */
-export function holdsSpeed(track: LoadedTrack): boolean {
-  return !isCombined(track) || track.combo.sources.every((s) => s.track.derived.speedFromFile);
+export function speedsToWrite(track: LoadedTrack): Uint8Array | null {
+  return isCombined(track) ? track.combo.speedRecorded : null;
 }
 
 /**

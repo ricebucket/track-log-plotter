@@ -93,6 +93,11 @@ export interface ComboInfo {
   srcLon: Float64Array[];
   /** 1 where two logs disagreed but neither could be left out. */
   disagree: Uint8Array;
+  /**
+   * 1 where the combined speed is an average of speeds the sources' files record, and of nothing else: those are the
+   * speeds an exported file holds. Elsewhere a source in the average had a speed worked out from its positions.
+   */
+  speedRecorded: Uint8Array;
   /** A steady elevation difference of 5 m or more between two logs, worked out but not applied. */
   eleOffset: { from: number; to: number; m: number } | null;
 }
@@ -149,6 +154,8 @@ export function checkCombine(tracks: LoadedTrack[], zoneChecked = false): CheckR
 interface Src {
   t: Float64Array; x: Float64Array; y: Float64Array;
   now: Float64Array; v: Float64Array; course: Float32Array; ele: Float32Array;
+  /** 1 where the fix's speed is the one its file records (or runs between two that are), not one worked out from positions. */
+  rec: Uint8Array;
   standard: boolean; medH: number; n: number;
   /** 1 where the log has a gap before a fix: it is never drawn across one. */
   gap: Uint8Array;
@@ -157,7 +164,7 @@ interface Src {
 function toSrc(tr: LoadedTrack, lat0: number, lon0: number): Src {
   const c = tr.cols, n = c.n, d = tr.derived;
   const kx = 111_320 * Math.cos((lat0 * Math.PI) / 180), ky = 110_540;
-  const x = new Float64Array(n), y = new Float64Array(n), v = new Float64Array(n);
+  const x = new Float64Array(n), y = new Float64Array(n), v = new Float64Array(n), rec = new Uint8Array(n);
   const fromFile = d.speedFromFile, gap = d.gap;
   let dropped = 0;
   for (let i = 0; i < n; i++) {
@@ -168,7 +175,7 @@ function toSrc(tr: LoadedTrack, lat0: number, lon0: number): Src {
     const sp = c.speed[i];
     const moved = i > 0 && !gap[i] && (c.lat[i] !== c.lat[i - 1] || c.lon[i] !== c.lon[i - 1]);
     if (fromFile && sp === 0 && moved) { v[i] = NaN; dropped++; continue; }
-    v[i] = fromFile && sp === sp ? sp : d.kmh[i] / 3.6;
+    if (fromFile && sp === sp) { v[i] = sp; rec[i] = 1; } else v[i] = d.kmh[i] / 3.6;
   }
   // A speed left out is skipped, not replaced: at each second the log's speed runs straight between its nearest
   // fixes that have one, as its position runs between fixes. Without one on each side before a gap, it has none.
@@ -179,13 +186,17 @@ function toSrc(tr: LoadedTrack, lat0: number, lon0: number): Src {
     let j = i + 1;
     while (j < n && !gap[j] && v[j] !== v[j]) j++;
     if (!gap[i] && v[i - 1] === v[i - 1] && j < n && !gap[j]) {
-      for (let k = i; k < j; k++) v[k] = v[k - 1] + ((v[j] - v[k - 1]) * (c.t[k] - c.t[k - 1])) / (c.t[j] - c.t[k - 1]);
+      for (let k = i; k < j; k++) {
+        v[k] = v[k - 1] + ((v[j] - v[k - 1]) * (c.t[k] - c.t[k - 1])) / (c.t[j] - c.t[k - 1]);
+        // Between two recorded speeds it is as recorded as they are.
+        rec[k] = rec[k - 1] & rec[j];
+      }
     }
     i = j - 1;
   }
   // Accuracy over time, and what it's measured against: kept since the log loaded.
   const hasH = tr.fields.includes('hdop');
-  return { t: c.t, x, y, now: d.accuracy, v, course: c.course, ele: c.ele, standard: hasH && !d.hdopRelative, medH: d.hdopBase, n, gap: d.gap };
+  return { t: c.t, x, y, now: d.accuracy, v, rec, course: c.course, ele: c.ele, standard: hasH && !d.hdopRelative, medH: d.hdopBase, n, gap: d.gap };
 }
 
 // ---------------------------------------------------------------- 1. clocks
@@ -460,6 +471,8 @@ interface Prepared {
   lat0: number; lon0: number; kx: number; ky: number;
   /** Position in metres east and north of lat0/lon0 (NaN where the log has none), accuracy factor, speed, height, course. */
   x: Float64Array; y: Float64Array; now: Float64Array; v: Float64Array; ele: Float32Array; crs: Float32Array;
+  /** 1 where the log's speed at that second is recorded: at a fix whose speed is, or between two such fixes. */
+  vr: Uint8Array;
   /** The seconds where some log has a fix, in order, and what doesn't change with trust there. */
   idx: Int32Array; t: Float64Array; srcLat: Float64Array[]; srcLon: Float64Array[];
   apart: boolean; eleOffset: ComboInfo['eleOffset'];
@@ -521,14 +534,14 @@ function prepare(tracks: LoadedTrack[], ref: number, checked: boolean, clocks: M
   if (!secs) return 'tooLong';
   const M = secs.length, MK = M * K;
   const x = NaN64(MK), y = NaN64(MK), now = new Float64Array(MK), v = new Float64Array(MK);
-  const ele = new Float32Array(MK).fill(NaN), crs = new Float32Array(MK).fill(NaN);
+  const ele = new Float32Array(MK).fill(NaN), crs = new Float32Array(MK).fill(NaN), vr = new Uint8Array(MK);
   for (let k = 0; k < K; k++) {
     const s = S[k], sh = shift[k] * 1000, cur = new Cursor(s, sh);
     for (let m = 0, j = k; m < M; m++, j += K) {
       if (!cur.at(secs[m])) continue;
       x[j] = cur.val(s.x); y[j] = cur.val(s.y); now[j] = cur.val(s.now); v[j] = cur.val(s.v);
       const f = cur.fixAt;
-      if (f >= 0) { ele[j] = s.ele[f]; crs[j] = s.course[f]; } else { ele[j] = cur.val(s.ele); crs[j] = s.course[cur.lo]; }
+      if (f >= 0) { ele[j] = s.ele[f]; crs[j] = s.course[f]; vr[j] = s.rec[f]; } else { ele[j] = cur.val(s.ele); crs[j] = s.course[cur.lo]; vr[j] = s.rec[cur.lo] & s.rec[cur.lo + 1]; }
     }
   }
 
@@ -578,16 +591,16 @@ function prepare(tracks: LoadedTrack[], ref: number, checked: boolean, clocks: M
   }
   const mid = Float64Array.from(tracks, (tr) => { const m = median(tr.derived.accuracy); return m > 0 ? m : 1; });
   return {
-    ref, K, n, shift, clock, clocks, T, known, mid, lat0, lon0, kx, ky, x, y, now, v, ele, crs,
+    ref, K, n, shift, clock, clocks, T, known, mid, lat0, lon0, kx, ky, x, y, now, v, vr, ele, crs,
     idx: idx.slice(0, n), t, srcLat, srcLon, apart, eleOffset: elevationOffset(ele, K, ref, M),
   };
 }
 
 /** Steps 6 to 8 for this trust: leaving out, the weighted averages, and the combined track. */
 function finish(tracks: LoadedTrack[], p: Prepared, trust: Float64Array, name: string): ComboTrack {
-  const { K, n, idx, x, y, now, v, ele, crs, T, lat0, lon0, kx, ky } = p;
+  const { K, n, idx, x, y, now, v, vr, ele, crs, T, lat0, lon0, kx, ky } = p;
   const lat = new Float64Array(n), lon = new Float64Array(n), oEle = new Float32Array(n), speed = new Float32Array(n), course = new Float32Array(n);
-  const use: Uint8Array[] = [], eleBreak = new Uint8Array(n), disagree = new Uint8Array(n);
+  const use: Uint8Array[] = [], eleBreak = new Uint8Array(n), disagree = new Uint8Array(n), speedRecorded = new Uint8Array(n);
   for (let k = 0; k < K; k++) use.push(new Uint8Array(n));
   const shareSum = new Float64Array(K), w = new Float64Array(K), counted = new Int8Array(K);
   let trusted = 0;
@@ -619,9 +632,9 @@ function finish(tracks: LoadedTrack[], p: Prepared, trust: Float64Array, name: s
     }
     // A log at 0% trust only fills gaps: it counts where no trusted log does. Weights that come to nothing, or to
     // no number (an error worked out as infinite): once more, the logs used counting alike.
-    let W = 0, sx = 0, sy = 0, We = 0, el = 0, Wv = 0, vv = 0, cs = 0, sn = 0, eleMask = 0;
+    let W = 0, sx = 0, sy = 0, We = 0, el = 0, Wv = 0, vv = 0, cs = 0, sn = 0, eleMask = 0, worked = 0;
     for (let alike = 0; alike < 2; alike++) {
-      if (alike) W = sx = sy = We = el = Wv = vv = cs = sn = eleMask = 0;
+      if (alike) W = sx = sy = We = el = Wv = vv = cs = sn = eleMask = worked = 0;
       for (let c = 0; c < nc; c++) {
         const k = counted[c], j = b + k;
         if (nTrusted && !(trust[k] > 0)) { use[k][i] = Use.Idle; w[k] = 0; continue; }
@@ -630,7 +643,8 @@ function finish(tracks: LoadedTrack[], p: Prepared, trust: Float64Array, name: s
         const wk = alike ? 1 : (nTrusted ? trust[k] : 1) / (err * err);
         w[k] = wk; W += wk; sx += wk * x[j]; sy += wk * y[j];
         const ev = ele[j]; if (ev === ev) { We += wk; el += wk * ev; eleMask |= 1 << k; }
-        const vk = v[j]; if (vk === vk) { Wv += wk; vv += wk * vk; }
+        // (A speed worked out from a log's positions, with any weight in the average, makes the average worked out.)
+        const vk = v[j]; if (vk === vk) { Wv += wk; vv += wk * vk; if (wk > 0 && !vr[j]) worked = 1; }
         const ck = crs[j]; if (ck === ck) { const r = ck * (Math.PI / 180); cs += wk * Math.cos(r); sn += wk * Math.sin(r); }
       }
       if (W > 0 && W < Infinity) break;
@@ -638,6 +652,7 @@ function finish(tracks: LoadedTrack[], p: Prepared, trust: Float64Array, name: s
     for (let c = 0; c < nc; c++) { const k = counted[c]; if (w[k] > 0) shareSum[k] += w[k] / W; }
     lat[i] = lat0 + sy / W / ky; lon[i] = lon0 + sx / W / kx;
     oEle[i] = We ? el / We : NaN; speed[i] = Wv ? vv / Wv : NaN;
+    if (Wv && !worked) speedRecorded[i] = 1;
     course[i] = cs || sn ? ((Math.atan2(sn, cs) * 180) / Math.PI + 360) % 360 : NaN;
     if (prevEleMask >= 0 && eleMask !== prevEleMask) eleBreak[i] = 1;
     prevEleMask = eleMask;
@@ -665,7 +680,7 @@ function finish(tracks: LoadedTrack[], p: Prepared, trust: Float64Array, name: s
   const combo: ComboInfo = {
     sources: tracks.map((track, k) => ({ track, clockS: p.clock[k], trust: trust[k], typicalM: p.known[k] ? T[k] * p.mid[k] : NaN, atFloor: !!p.known[k] && T[k] <= MIN_ERROR_M, share: n ? shareSum[k] / n : 0 })),
     ref: p.ref, use, srcLat: p.srcLat, srcLon: p.srcLon,
-    disagree, eleOffset: p.eleOffset && { ...p.eleOffset },
+    disagree, speedRecorded, eleOffset: p.eleOffset && { ...p.eleOffset },
   };
   const parsed = { format: 'combined' as const, creator: null, name: null, cols, flags, problems: [], notes: [], fields, lines: n, eleBreak };
   const track: ComboTrack = { ...parsed, file: name, sizeBytes: 0, derived: derive(parsed), combo };

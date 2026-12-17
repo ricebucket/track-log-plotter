@@ -4,7 +4,7 @@
 // See docs/EXPORT.md.
 import type { LoadedTrack } from '../model/types';
 import { dec, esc, isoUtc } from './format';
-import { holdsSpeed } from './rules';
+import { speedsToWrite } from './rules';
 
 /** Fixes per piece of text: between pieces the page gets a moment, and the progress moves on. */
 export const PIECE = 4096;
@@ -29,7 +29,7 @@ const lonText = (lon: number) => { const s = dec(lon, 8); return s === '180' ? '
 export function* gpxText(track: LoadedTrack, name: string, desc = ''): Generator<[string, number]> {
   const c = track.cols, n = c.n;
   const title = esc(name);
-  const speeds = holdsSpeed(track);
+  const speeds = speedsToWrite(track);
   let head = `${HEAD}<metadata><name>${title}</name>${desc ? `<desc>${esc(desc)}</desc>` : ''}</metadata>\n`;
   // Button presses, before the track as GPX orders them; one the file gave no name is named by its number, as on the map.
   for (const f of track.flags) {
@@ -60,7 +60,7 @@ export function* gpxText(track: LoadedTrack, name: string, desc = ''): Generator
     // whole number from 1 to 255. A course of 360 (as written, to two decimals) is the same direction as 0, and
     // goes in as 0 (the user's choice: the extension takes 360 as well); one below 0 or over 360 has no place.
     const hv = Math.round(hr[i]), sp = speed[i], co = course[i], cr = Math.round(co * 100);
-    const hasHr = hv >= 1 && hv <= 255, hasSp = speeds && sp - sp === 0, hasCo = co >= 0 && cr <= 36000;
+    const hasHr = hv >= 1 && hv <= 255, hasSp = sp - sp === 0 && (!speeds || speeds[i] === 1), hasCo = co >= 0 && cr <= 36000;
     if (hasHr || hasSp || hasCo) {
       p += '<extensions><gpxtpx:TrackPointExtension>';
       if (hasHr) p += `<gpxtpx:hr>${hv}</gpxtpx:hr>`;
